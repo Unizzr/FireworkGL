@@ -310,18 +310,18 @@ struct Matrix4 {
      * @brief 创建透视投影矩阵
      * @param fov 视场角（弧度）
      * @param aspect 宽高比
-     * @param near 近裁剪面
-     * @param far 远裁剪面
+     * @param nearPlane 近裁剪面
+     * @param farPlane 远裁剪面
      * @return 透视投影矩阵
      */
-    static Matrix4 perspective(float fov, float aspect, float near, float far) {
+    static Matrix4 perspective(float fov, float aspect, float nearPlane, float farPlane) {
         Matrix4 mat;
         float tanHalfFov = std::tan(fov / 2.0f);
         mat.m[0] = 1.0f / (aspect * tanHalfFov);
         mat.m[5] = 1.0f / tanHalfFov;
-        mat.m[10] = -(far + near) / (far - near);
+        mat.m[10] = -(farPlane + nearPlane) / (farPlane - nearPlane);
         mat.m[11] = -1.0f;
-        mat.m[14] = -(2.0f * far * near) / (far - near);
+        mat.m[14] = -(2.0f * farPlane * nearPlane) / (farPlane - nearPlane);
         mat.m[15] = 0.0f;
         return mat;
     }
@@ -332,18 +332,18 @@ struct Matrix4 {
      * @param right 右边界
      * @param bottom 下边界
      * @param top 上边界
-     * @param near 近裁剪面
-     * @param far 远裁剪面
+     * @param nearPlane 近裁剪面
+     * @param farPlane 远裁剪面
      * @return 正交投影矩阵
      */
-    static Matrix4 ortho(float left, float right, float bottom, float top, float near, float far) {
+    static Matrix4 ortho(float left, float right, float bottom, float top, float nearPlane, float farPlane) {
         Matrix4 mat;
         mat.m[0] = 2.0f / (right - left);
         mat.m[5] = 2.0f / (top - bottom);
-        mat.m[10] = -2.0f / (far - near);
+        mat.m[10] = -2.0f / (farPlane - nearPlane);
         mat.m[12] = -(right + left) / (right - left);
         mat.m[13] = -(top + bottom) / (top - bottom);
-        mat.m[14] = -(far + near) / (far - near);
+        mat.m[14] = -(farPlane + nearPlane) / (farPlane - nearPlane);
         return mat;
     }
 
