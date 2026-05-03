@@ -127,15 +127,22 @@ public:
         // 设置初始速度
         // 基于目标距离计算需要的初始速度
         // v = sqrt(2 * g * h) 是达到高度 h 所需的垂直速度
-        float verticalSpeed = std::sqrt(2.0f * config.gravity * 
-                                        (config.targetPosition.y - config.launchPosition.y + 2.0f));
+        float heightDiff = config.targetPosition.y - config.launchPosition.y + 2.0f;
+        // 确保不会对负数开平方
+        if (heightDiff < 0.1f) {
+            heightDiff = 0.1f;
+        }
+        float verticalSpeed = std::sqrt(2.0f * config.gravity * heightDiff);
         // 添加一些随机性
         verticalSpeed *= g_random.range(0.9f, 1.1f);
         
         m_velocity = direction * verticalSpeed;
         
         // 调整最大生命周期
-        m_maxLife = 2.0f + (distance / config.launchSpeed) * 1.5f;
+        // 安全检查：防止除零
+        float safeLaunchSpeed = config.launchSpeed;
+        if (safeLaunchSpeed < 0.1f) safeLaunchSpeed = 10.0f;
+        m_maxLife = 2.0f + (distance / safeLaunchSpeed) * 1.5f;
     }
 
     /**
