@@ -335,6 +335,7 @@ public:
     Renderer()
         : m_particleVAO(0), m_particleVBO(0), m_particleInstanceVBO(0)
         , m_trailVAO(0), m_trailVBO(0)
+        , m_trailBufferSize(0)
         , m_maxInstances(20000)
         , m_screenWidth(800), m_screenHeight(600)
         , m_initialized(false)
@@ -475,6 +476,10 @@ public:
      * @param height 高度
      */
     void setViewport(int width, int height) {
+        // 安全检查
+        if (width <= 0) width = 1;
+        if (height <= 0) height = 1;
+        
         m_screenWidth = width;
         m_screenHeight = height;
         glViewport(0, 0, width, height);
@@ -714,10 +719,25 @@ public:
         glBindVertexArray(m_particleVAO);
         glBindBuffer(GL_ARRAY_BUFFER, m_particleInstanceVBO);
         
+        // 检查数据量是否超过缓冲区大小
         GLsizeiptr dataSize = static_cast<GLsizeiptr>(instanceData.size() * sizeof(ParticleInstanceData));
-        glBufferSubData(GL_ARRAY_BUFFER, 0, dataSize, instanceData.data());
+        
+        GLint bufferSize = 0;
+        glGetBufferParameteriv(GL_ARRAY_BUFFER, GL_BUFFER_SIZE, &bufferSize);
+        
+        if (dataSize > static_cast<GLsizeiptr>(bufferSize)) {
+            // 数据量超过缓冲区大小，需要重新分配
+            GLsizeiptr newSize = dataSize * 2;
+            glBufferData(GL_ARRAY_BUFFER, newSize, instanceData.data(), GL_DYNAMIC_DRAW);
+        } else {
+            glBufferSubData(GL_ARRAY_BUFFER, 0, dataSize, instanceData.data());
+        }
+        
+        checkGLError("before rendering rockets");
         
         glDrawArraysInstanced(GL_POINTS, 0, 1, static_cast<GLsizei>(instanceData.size()));
+        
+        checkGLError("after rendering rockets");
         
         glBindVertexArray(0);
     }
