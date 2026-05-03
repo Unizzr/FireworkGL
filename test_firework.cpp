@@ -8,68 +8,108 @@
 #include <GLFW/glfw3.h>
 #include <thread>
 #include <atomic>
+#include <memory>
 
 Random g_random;
 
-TEST_CATEGORY(初始化流程测试)
+struct GLFWContext {
+    GLFWwindow* window;
+    bool glfwInitialized;
+    bool gladLoaded;
+    
+    GLFWContext() : window(nullptr), glfwInitialized(false), gladLoaded(false) {}
+    
+    ~GLFWContext() {
+        cleanup();
+    }
+    
+    bool init(int width, int height, const char* title = "Test") {
+        LOG_INFO(std::string("Initializing GLFW context: ") + title);
+        
+        if (!glfwInit()) {
+            LOG_ERROR("Failed to initialize GLFW");
+            return false;
+        }
+        glfwInitialized = true;
+        
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        
+        window = glfwCreateWindow(width, height, title, nullptr, nullptr);
+        if (!window) {
+            LOG_ERROR("Failed to create GLFW window");
+            cleanup();
+            return false;
+        }
+        
+        glfwMakeContextCurrent(window);
+        
+        if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
+            LOG_ERROR("Failed to initialize GLAD");
+            cleanup();
+            return false;
+        }
+        gladLoaded = true;
+        
+        GLenum err = glGetError();
+        if (err != GL_NO_ERROR) {
+            LOG_ERROR(std::string("OpenGL error after context creation: ") + std::to_string(err));
+        }
+        
+        LOG_INFO("GLFW context initialized successfully");
+        return true;
+    }
+    
+    void cleanup() {
+        LOG_INFO("Cleaning up GLFW context");
+        
+        if (window) {
+            glfwDestroyWindow(window);
+            window = nullptr;
+        }
+        if (glfwInitialized) {
+            glfwTerminate();
+            glfwInitialized = false;
+        }
+        gladLoaded = false;
+    }
+    
+    GLenum checkError(const char* location) {
+        GLenum err = glGetError();
+        if (err != GL_NO_ERROR) {
+            LOG_ERROR(std::string("OpenGL error at ") + location + ": " + std::to_string(err));
+        }
+        return err;
+    }
+};
 
-TEST(GLFW窗口创建测试) {
-    std::cout << "    测试 GLFW 初始化和窗口创建..." << std::endl;
+TEST_CATEGORY(Initialization)
+
+TEST(GLFW_Window_Creation) {
+    LOG_INFO("Testing GLFW initialization and window creation...");
     
-    if (!glfwInit()) {
-        TEST_ASSERT(false, "GLFW 初始化失败");
-    }
-    
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    
-    GLFWwindow* window = glfwCreateWindow(800, 600, "Test Window", nullptr, nullptr);
-    TEST_ASSERT(window != nullptr, "窗口创建失败");
-    
-    glfwMakeContextCurrent(window);
-    
-    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
-        TEST_ASSERT(false, "GLAD 加载失败");
-    }
+    GLFWContext ctx;
+    TEST_ASSERT(ctx.init(800, 600, "Test Window"), "GLFW context initialization failed");
     
     int major, minor;
     glGetIntegerv(GL_MAJOR_VERSION, &major);
     glGetIntegerv(GL_MINOR_VERSION, &minor);
     
-    TEST_ASSERT(major >= 3, "OpenGL 主版本号过低");
-    TEST_ASSERT(!(major == 3 && minor < 3), "OpenGL 次版本号过低");
+    LOG_INFO(std::string("OpenGL version: ") + std::to_string(major) + "." + std::to_string(minor));
     
-    glfwDestroyWindow(window);
-    glfwTerminate();
+    TEST_ASSERT(major >= 3, "OpenGL major version too low");
+    TEST_ASSERT(!(major == 3 && minor < 3), "OpenGL minor version too low");
     
     return true;
 }
 
-TEST(着色器编译链接测试) {
-    std::cout << "    测试着色器编译和链接..." << std::endl;
+TEST(Shader_Compilation_Linking) {
+    LOG_INFO("Testing shader compilation and linking...");
     
-    if (!glfwInit()) {
-        TEST_ASSERT(false, "GLFW 初始化失败");
-    }
-    
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    
-    GLFWwindow* window = glfwCreateWindow(800, 600, "Test", nullptr, nullptr);
-    TEST_ASSERT(window != nullptr, "窗口创建失败");
-    glfwMakeContextCurrent(window);
-    
-    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
-        TEST_ASSERT(false, "GLAD 加载失败");
-    }
+    GLFWContext ctx;
+    TEST_ASSERT(ctx.init(800, 600, "Shader Test"), "GLFW context initialization failed");
     
     const char* vsSource = R"(
         #version 330 core
@@ -89,14 +129,14 @@ TEST(着色器编译链接测试) {
     
     GLint success;
     glGetShaderiv(vertexShader, GL_COMPILE_STATUS, &success);
-    TEST_ASSERT(success, "顶点着色器编译失败");
+    TEST_ASSERT(success, "Vertex shader compilation failed");
     
     GLuint fragmentShader = glCreateShader(GL_FRAGMENT_SHADER);
     glShaderSource(fragmentShader, 1, &fsSource, nullptr);
     glCompileShader(fragmentShader);
     
     glGetShaderiv(fragmentShader, GL_COMPILE_STATUS, &success);
-    TEST_ASSERT(success, "片段着色器编译失败");
+    TEST_ASSERT(success, "Fragment shader compilation failed");
     
     GLuint program = glCreateProgram();
     glAttachShader(program, vertexShader);
@@ -104,38 +144,34 @@ TEST(着色器编译链接测试) {
     glLinkProgram(program);
     
     glGetProgramiv(program, GL_LINK_STATUS, &success);
-    TEST_ASSERT(success, "着色器程序链接失败");
+    TEST_ASSERT(success, "Shader program linking failed");
     
     GLint uniformLoc = glGetUniformLocation(program, "testUniform");
-    TEST_ASSERT(uniformLoc == -1, "不存在的 uniform 应该返回 -1");
+    TEST_ASSERT(uniformLoc == -1, "Non-existent uniform should return -1");
     
     glDeleteProgram(program);
     glDeleteShader(vertexShader);
     glDeleteShader(fragmentShader);
     
-    GLenum err = glGetError();
-    TEST_ASSERT(err == GL_NO_ERROR, "测试结束时存在 OpenGL 错误");
-    
-    glfwDestroyWindow(window);
-    glfwTerminate();
+    TEST_ASSERT(ctx.checkError("after cleanup") == GL_NO_ERROR, "OpenGL error after test");
     
     return true;
 }
 
-TEST(粒子池初始化测试) {
-    std::cout << "    测试粒子池初始化和内存管理..." << std::endl;
+TEST(Particle_Pool_Initialization) {
+    LOG_INFO("Testing particle pool initialization and memory management...");
     
     const size_t testSize = 1000;
     
-    printMemoryInfo("创建粒子池前");
+    printMemoryInfo("Before creating particle pool");
     ParticlePool pool(testSize);
-    printMemoryInfo("创建粒子池后");
+    printMemoryInfo("After creating particle pool");
     
-    TEST_ASSERT_EQUAL(testSize, pool.getMaxCount(), "最大粒子数不匹配");
-    TEST_ASSERT_EQUAL(0, pool.getActiveCount(), "初始活跃粒子数应为 0");
+    TEST_ASSERT_EQUAL(testSize, pool.getMaxCount(), "Max particle count mismatch");
+    TEST_ASSERT_EQUAL(0, pool.getActiveCount(), "Initial active count should be 0");
     
     auto activeParticles = pool.getActiveParticles();
-    TEST_ASSERT(activeParticles.empty(), "活跃粒子列表初始应为空");
+    TEST_ASSERT(activeParticles.empty(), "Active particle list should be empty initially");
     
     ParticleConfig config;
     config.position = Vector3(0, 0, 0);
@@ -143,55 +179,39 @@ TEST(粒子池初始化测试) {
     
     for (size_t i = 0; i < testSize; ++i) {
         Particle* p = pool.createParticle(config);
-        TEST_ASSERT(p != nullptr, "创建粒子失败");
-        TEST_ASSERT(p->isAlive, "粒子应该标记为存活");
+        TEST_ASSERT(p != nullptr, "Failed to create particle");
+        TEST_ASSERT(p->isAlive, "Particle should be marked as alive");
     }
     
-    TEST_ASSERT_EQUAL(testSize, pool.getActiveCount(), "所有粒子应被激活");
+    TEST_ASSERT_EQUAL(testSize, pool.getActiveCount(), "All particles should be active");
     
     Particle* overflow = pool.createParticle(config);
-    TEST_ASSERT(overflow == nullptr, "池满时应返回 nullptr");
+    TEST_ASSERT(overflow == nullptr, "Should return nullptr when pool is full");
     
     pool.update(0.1f);
-    TEST_ASSERT_EQUAL(testSize, pool.getActiveCount(), "短时间更新后粒子仍应存活");
+    TEST_ASSERT_EQUAL(testSize, pool.getActiveCount(), "Particles should still be alive after short update");
     
     pool.update(3.0f);
-    TEST_ASSERT_EQUAL(0, pool.getActiveCount(), "生命周期结束后粒子应被回收");
+    TEST_ASSERT_EQUAL(0, pool.getActiveCount(), "Particles should be recycled after lifetime");
     
     pool.clear();
-    TEST_ASSERT_EQUAL(0, pool.getActiveCount(), "清空后活跃粒子数应为 0");
+    TEST_ASSERT_EQUAL(0, pool.getActiveCount(), "Active count should be 0 after clear");
     
-    printMemoryInfo("测试结束");
+    printMemoryInfo("After test");
     
     return true;
 }
 
-TEST(VAO_VBO初始化测试) {
-    std::cout << "    测试 VAO/VBO 缓冲区初始化..." << std::endl;
+TEST(VAO_VBO_Initialization) {
+    LOG_INFO("Testing VAO/VBO buffer initialization...");
     
-    if (!glfwInit()) {
-        TEST_ASSERT(false, "GLFW 初始化失败");
-    }
-    
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    
-    GLFWwindow* window = glfwCreateWindow(800, 600, "Test", nullptr, nullptr);
-    TEST_ASSERT(window != nullptr, "窗口创建失败");
-    glfwMakeContextCurrent(window);
-    
-    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
-        TEST_ASSERT(false, "GLAD 加载失败");
-    }
+    GLFWContext ctx;
+    TEST_ASSERT(ctx.init(800, 600, "VAO Test"), "GLFW context initialization failed");
     
     GLuint VAO, VBO;
     
     glGenVertexArrays(1, &VAO);
-    TEST_ASSERT(VAO != 0, "VAO 创建失败");
+    TEST_ASSERT(VAO != 0, "VAO creation failed");
     
     glBindVertexArray(VAO);
     
@@ -202,69 +222,48 @@ TEST(VAO_VBO初始化测试) {
     };
     
     glGenBuffers(1, &VBO);
-    TEST_ASSERT(VBO != 0, "VBO 创建失败");
+    TEST_ASSERT(VBO != 0, "VBO creation failed");
     
     glBindBuffer(GL_ARRAY_BUFFER, VBO);
     glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
     
     GLint bufferSize;
     glGetBufferParameteriv(GL_ARRAY_BUFFER, GL_BUFFER_SIZE, &bufferSize);
-    TEST_ASSERT_EQUAL(static_cast<GLint>(sizeof(vertices)), bufferSize, "缓冲区大小不匹配");
+    TEST_ASSERT_EQUAL(static_cast<GLint>(sizeof(vertices)), bufferSize, "Buffer size mismatch");
     
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
     
-    GLenum err = glGetError();
-    TEST_ASSERT(err == GL_NO_ERROR, "缓冲区设置时存在 OpenGL 错误");
+    TEST_ASSERT(ctx.checkError("after buffer setup") == GL_NO_ERROR, "OpenGL error during buffer setup");
     
     glDeleteBuffers(1, &VBO);
     glDeleteVertexArrays(1, &VAO);
     
-    err = glGetError();
-    TEST_ASSERT(err == GL_NO_ERROR, "删除缓冲区后存在 OpenGL 错误");
-    
-    glfwDestroyWindow(window);
-    glfwTerminate();
+    TEST_ASSERT(ctx.checkError("after deletion") == GL_NO_ERROR, "OpenGL error after buffer deletion");
     
     return true;
 }
 
-TEST_CATEGORY(主循环与渲染测试)
+TEST_CATEGORY(Main_Loop_Rendering)
 
-TEST(主循环基本运行测试) {
-    std::cout << "    测试主循环基本运行..." << std::endl;
+TEST(Main_Loop_Basic) {
+    LOG_INFO("Testing main loop basic operation...");
     
-    if (!glfwInit()) {
-        TEST_ASSERT(false, "GLFW 初始化失败");
-    }
-    
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    
-    GLFWwindow* window = glfwCreateWindow(800, 600, "Test Loop", nullptr, nullptr);
-    TEST_ASSERT(window != nullptr, "窗口创建失败");
-    glfwMakeContextCurrent(window);
-    
-    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
-        TEST_ASSERT(false, "GLAD 加载失败");
-    }
+    GLFWContext ctx;
+    TEST_ASSERT(ctx.init(800, 600, "Loop Test"), "GLFW context initialization failed");
     
     int frameCount = 0;
     const int targetFrames = 100;
     double lastTime = glfwGetTime();
     
-    while (frameCount < targetFrames && !glfwWindowShouldClose(window)) {
+    while (frameCount < targetFrames && !glfwWindowShouldClose(ctx.window)) {
         glClearColor(0.1f, 0.1f, 0.2f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         
-        GLenum err = glGetError();
-        TEST_ASSERT(err == GL_NO_ERROR, "渲染时存在 OpenGL 错误");
+        GLenum err = ctx.checkError("during rendering");
+        TEST_ASSERT(err == GL_NO_ERROR, "OpenGL error during rendering");
         
-        glfwSwapBuffers(window);
+        glfwSwapBuffers(ctx.window);
         glfwPollEvents();
         
         frameCount++;
@@ -274,59 +273,37 @@ TEST(主循环基本运行测试) {
     double elapsed = currentTime - lastTime;
     double fps = static_cast<double>(frameCount) / elapsed;
     
-    std::cout << "      运行 " << frameCount << " 帧，耗时 " << std::fixed << std::setprecision(3) 
-              << elapsed << " 秒，FPS: " << fps << std::endl;
+    LOG_INFO(std::string("Ran ") + std::to_string(frameCount) + " frames in " + 
+             std::to_string(elapsed).substr(0, 5) + " seconds, FPS: " + 
+             std::to_string(fps).substr(0, 5));
     
-    TEST_ASSERT(frameCount == targetFrames, "未能完成所有帧");
-    TEST_ASSERT(fps > 10.0, "帧率过低（可能存在性能问题）");
-    
-    glfwDestroyWindow(window);
-    glfwTerminate();
+    TEST_ASSERT(frameCount == targetFrames, "Failed to complete all frames");
+    TEST_ASSERT(fps > 10.0, "FPS too low (possible performance issue)");
     
     return true;
 }
 
-TEST(OpenGL渲染调用测试) {
-    std::cout << "    测试 OpenGL 渲染调用无错误..." << std::endl;
+TEST(OpenGL_Render_Calls) {
+    LOG_INFO("Testing OpenGL render calls for errors...");
     
-    if (!glfwInit()) {
-        TEST_ASSERT(false, "GLFW 初始化失败");
-    }
+    GLFWContext ctx;
+    TEST_ASSERT(ctx.init(800, 600, "Render Test"), "GLFW context initialization failed");
     
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    
-    GLFWwindow* window = glfwCreateWindow(800, 600, "Test Render", nullptr, nullptr);
-    TEST_ASSERT(window != nullptr, "窗口创建失败");
-    glfwMakeContextCurrent(window);
-    
-    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
-        TEST_ASSERT(false, "GLAD 加载失败");
-    }
-    
-    GLenum err = glGetError();
-    TEST_ASSERT(err == GL_NO_ERROR, "上下文创建后存在错误");
+    TEST_ASSERT(ctx.checkError("after context creation") == GL_NO_ERROR, "Error after context creation");
     
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE);
     glEnable(GL_PROGRAM_POINT_SIZE);
     glDisable(GL_DEPTH_TEST);
     
-    err = glGetError();
-    TEST_ASSERT(err == GL_NO_ERROR, "状态设置后存在错误");
+    TEST_ASSERT(ctx.checkError("after state setup") == GL_NO_ERROR, "Error after state setup");
     
     glViewport(0, 0, 800, 600);
-    err = glGetError();
-    TEST_ASSERT(err == GL_NO_ERROR, "视口设置后存在错误");
+    TEST_ASSERT(ctx.checkError("after viewport") == GL_NO_ERROR, "Error after viewport setup");
     
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
-    err = glGetError();
-    TEST_ASSERT(err == GL_NO_ERROR, "清除帧缓冲后存在错误");
+    TEST_ASSERT(ctx.checkError("after clear") == GL_NO_ERROR, "Error after framebuffer clear");
     
     const char* vsSource = R"(
         #version 330 core
@@ -353,12 +330,10 @@ TEST(OpenGL渲染调用测试) {
     glAttachShader(program, fs);
     glLinkProgram(program);
     
-    err = glGetError();
-    TEST_ASSERT(err == GL_NO_ERROR, "着色器创建后存在错误");
+    TEST_ASSERT(ctx.checkError("after shader creation") == GL_NO_ERROR, "Error during shader creation");
     
     glUseProgram(program);
-    err = glGetError();
-    TEST_ASSERT(err == GL_NO_ERROR, "使用着色器后存在错误");
+    TEST_ASSERT(ctx.checkError("after using program") == GL_NO_ERROR, "Error after using shader program");
     
     float vertices[] = {
         -0.5f, -0.5f, 0.0f,
@@ -377,12 +352,10 @@ TEST(OpenGL渲染调用测试) {
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
     
-    err = glGetError();
-    TEST_ASSERT(err == GL_NO_ERROR, "VAO 设置后存在错误");
+    TEST_ASSERT(ctx.checkError("after VAO setup") == GL_NO_ERROR, "Error during VAO setup");
     
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    err = glGetError();
-    TEST_ASSERT(err == GL_NO_ERROR, "绘制调用后存在错误");
+    TEST_ASSERT(ctx.checkError("after draw call") == GL_NO_ERROR, "Error during draw call");
     
     glDeleteBuffers(1, &VBO);
     glDeleteVertexArrays(1, &VAO);
@@ -390,41 +363,21 @@ TEST(OpenGL渲染调用测试) {
     glDeleteShader(vs);
     glDeleteShader(fs);
     
-    err = glGetError();
-    TEST_ASSERT(err == GL_NO_ERROR, "清理资源后存在错误");
-    
-    glfwDestroyWindow(window);
-    glfwTerminate();
+    TEST_ASSERT(ctx.checkError("after cleanup") == GL_NO_ERROR, "Error after resource cleanup");
     
     return true;
 }
 
-TEST(混合模式测试) {
-    std::cout << "    测试 OpenGL 混合模式设置..." << std::endl;
+TEST(Blend_Mode) {
+    LOG_INFO("Testing OpenGL blend mode settings...");
     
-    if (!glfwInit()) {
-        TEST_ASSERT(false, "GLFW 初始化失败");
-    }
-    
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    
-    GLFWwindow* window = glfwCreateWindow(800, 600, "Test Blend", nullptr, nullptr);
-    TEST_ASSERT(window != nullptr, "窗口创建失败");
-    glfwMakeContextCurrent(window);
-    
-    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
-        TEST_ASSERT(false, "GLAD 加载失败");
-    }
+    GLFWContext ctx;
+    TEST_ASSERT(ctx.init(800, 600, "Blend Test"), "GLFW context initialization failed");
     
     glEnable(GL_BLEND);
     GLboolean isBlendEnabled;
     glGetBooleanv(GL_BLEND, &isBlendEnabled);
-    TEST_ASSERT(isBlendEnabled == GL_TRUE, "混合未启用");
+    TEST_ASSERT(isBlendEnabled == GL_TRUE, "Blend not enabled");
     
     glBlendFunc(GL_SRC_ALPHA, GL_ONE);
     
@@ -432,32 +385,28 @@ TEST(混合模式测试) {
     glGetIntegerv(GL_BLEND_SRC_RGB, &sfactor);
     glGetIntegerv(GL_BLEND_DST_RGB, &dfactor);
     
-    TEST_ASSERT_EQUAL(GL_SRC_ALPHA, sfactor, "源混合因子错误");
-    TEST_ASSERT_EQUAL(GL_ONE, dfactor, "目标混合因子错误");
+    TEST_ASSERT_EQUAL(GL_SRC_ALPHA, sfactor, "Source blend factor incorrect");
+    TEST_ASSERT_EQUAL(GL_ONE, dfactor, "Destination blend factor incorrect");
     
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glGetIntegerv(GL_BLEND_SRC_RGB, &sfactor);
     glGetIntegerv(GL_BLEND_DST_RGB, &dfactor);
-    TEST_ASSERT_EQUAL(GL_ONE, sfactor, "源混合因子切换错误");
-    TEST_ASSERT_EQUAL(GL_ONE_MINUS_SRC_ALPHA, dfactor, "目标混合因子切换错误");
+    TEST_ASSERT_EQUAL(GL_ONE, sfactor, "Source blend factor switch incorrect");
+    TEST_ASSERT_EQUAL(GL_ONE_MINUS_SRC_ALPHA, dfactor, "Destination blend factor switch incorrect");
     
     glDisable(GL_BLEND);
     glGetBooleanv(GL_BLEND, &isBlendEnabled);
-    TEST_ASSERT(isBlendEnabled == GL_FALSE, "混合未正确禁用");
+    TEST_ASSERT(isBlendEnabled == GL_FALSE, "Blend not properly disabled");
     
-    GLenum err = glGetError();
-    TEST_ASSERT(err == GL_NO_ERROR, "混合模式测试后存在错误");
-    
-    glfwDestroyWindow(window);
-    glfwTerminate();
+    TEST_ASSERT(ctx.checkError("after test") == GL_NO_ERROR, "OpenGL error after blend mode test");
     
     return true;
 }
 
-TEST_CATEGORY(烟花系统功能测试)
+TEST_CATEGORY(Firework_System)
 
-TEST(粒子物理更新测试) {
-    std::cout << "    测试粒子物理更新逻辑..." << std::endl;
+TEST(Particle_Physics_Update) {
+    LOG_INFO("Testing particle physics update logic...");
     
     Particle particle;
     
@@ -471,8 +420,8 @@ TEST(粒子物理更新测试) {
     
     particle.init(config);
     
-    TEST_ASSERT(particle.isAlive, "粒子初始化后应存活");
-    TEST_ASSERT_EQUAL(0.0f, particle.life, "初始生命周期应为 0");
+    TEST_ASSERT(particle.isAlive, "Particle should be alive after initialization");
+    TEST_ASSERT_EQUAL(0.0f, particle.life, "Initial life should be 0");
     
     const float dt = 0.1f;
     Vector3 prevPos = particle.position;
@@ -480,26 +429,26 @@ TEST(粒子物理更新测试) {
     
     particle.update(dt);
     
-    TEST_ASSERT(particle.velocity.y < prevVel.y, "重力应使垂直速度减小");
-    TEST_ASSERT(particle.position.y > prevPos.y, "初始向上速度应使位置上升");
-    TEST_ASSERT_EQUAL(dt, particle.life, "生命周期应增加 dt");
+    TEST_ASSERT(particle.velocity.y < prevVel.y, "Gravity should decrease vertical velocity");
+    TEST_ASSERT(particle.position.y > prevPos.y, "Initial upward velocity should increase position");
+    TEST_ASSERT_EQUAL(dt, particle.life, "Life should increase by dt");
     
     particle.velocity = Vector3(10.0f, 0.0f, 0.0f);
     particle.airResistance = 1.0f;
     prevVel = particle.velocity;
     particle.update(dt);
     
-    TEST_ASSERT(particle.velocity.x < prevVel.x, "空气阻力应使速度减小");
+    TEST_ASSERT(particle.velocity.x < prevVel.x, "Air resistance should decrease velocity");
     
     particle.life = 4.9f;
     particle.update(0.2f);
-    TEST_ASSERT(!particle.isAlive, "生命周期结束后粒子应死亡");
+    TEST_ASSERT(!particle.isAlive, "Particle should be dead after lifetime");
     
     return true;
 }
 
-TEST(粒子颜色渐变测试) {
-    std::cout << "    测试粒子颜色渐变逻辑..." << std::endl;
+TEST(Particle_Color_Gradient) {
+    LOG_INFO("Testing particle color gradient logic...");
     
     Particle particle;
     
@@ -515,31 +464,31 @@ TEST(粒子颜色渐变测试) {
     
     particle.init(config);
     
-    TEST_ASSERT(particle.currentColor.r > 0.9f, "初始红色分量应接近 1.0");
-    TEST_ASSERT(particle.currentColor.b < 0.1f, "初始蓝色分量应接近 0.0");
-    TEST_ASSERT(particle.currentColor.a > 0.9f, "初始透明度应接近 1.0");
+    TEST_ASSERT(particle.currentColor.r > 0.9f, "Initial red component should be near 1.0");
+    TEST_ASSERT(particle.currentColor.b < 0.1f, "Initial blue component should be near 0.0");
+    TEST_ASSERT(particle.currentColor.a > 0.9f, "Initial alpha should be near 1.0");
     
     particle.life = 1.0f;
     particle.lifeRatio = 0.5f;
     
     particle.currentColor = Color::lerp(startColor, endColor, particle.lifeRatio * particle.lifeRatio);
     
-    TEST_ASSERT(particle.currentColor.r < 1.0f, "红色分量应减小");
-    TEST_ASSERT(particle.currentColor.b > 0.0f, "蓝色分量应增加");
+    TEST_ASSERT(particle.currentColor.r < 1.0f, "Red component should decrease");
+    TEST_ASSERT(particle.currentColor.b > 0.0f, "Blue component should increase");
     
     particle.life = 2.0f;
     particle.lifeRatio = 1.0f;
     particle.currentColor = Color::lerp(startColor, endColor, 1.0f);
     
-    TEST_ASSERT(particle.currentColor.r < 0.1f, "结束时红色分量应接近 0.0");
-    TEST_ASSERT(particle.currentColor.b > 0.9f, "结束时蓝色分量应接近 1.0");
-    TEST_ASSERT(particle.currentColor.a < 0.1f, "结束时透明度应接近 0.0");
+    TEST_ASSERT(particle.currentColor.r < 0.1f, "Final red component should be near 0.0");
+    TEST_ASSERT(particle.currentColor.b > 0.9f, "Final blue component should be near 1.0");
+    TEST_ASSERT(particle.currentColor.a < 0.1f, "Final alpha should be near 0.0");
     
     return true;
 }
 
-TEST(粒子尾迹测试) {
-    std::cout << "    测试粒子尾迹系统..." << std::endl;
+TEST(Particle_Trail) {
+    LOG_INFO("Testing particle trail system...");
     
     Particle particle;
     
@@ -552,30 +501,30 @@ TEST(粒子尾迹测试) {
     
     particle.init(config);
     
-    TEST_ASSERT_EQUAL(0, static_cast<int>(particle.trail.size()), "初始尾迹应为空");
+    TEST_ASSERT_EQUAL(0, static_cast<int>(particle.trail.size()), "Initial trail should be empty");
     
     for (int i = 0; i < 10; ++i) {
         particle.update(0.1f);
     }
     
-    TEST_ASSERT(particle.trail.size() > 0, "更新后尾迹不应为空");
-    TEST_ASSERT(particle.trail.size() <= 5, "尾迹长度不应超过最大值");
+    TEST_ASSERT(particle.trail.size() > 0, "Trail should not be empty after updates");
+    TEST_ASSERT(particle.trail.size() <= 5, "Trail size should not exceed maximum");
     
     if (particle.trail.size() >= 2) {
         TEST_ASSERT(particle.trail[0].lifeRatio < particle.trail[1].lifeRatio, 
-                    "较早的尾迹点生命周期比例应较小");
+                    "Older trail points should have lower life ratio");
     }
     
     for (const auto& point : particle.trail) {
         TEST_ASSERT(point.lifeRatio >= 0.0f && point.lifeRatio <= 1.0f, 
-                    "生命周期比例应在 [0, 1] 范围内");
+                    "Life ratio should be in [0, 1] range");
     }
     
     return true;
 }
 
-TEST(烟花火箭升空测试) {
-    std::cout << "    测试烟花火箭升空物理..." << std::endl;
+TEST(Firework_Rocket_Launch) {
+    LOG_INFO("Testing firework rocket launch physics...");
     
     FireworkRocket rocket;
     ParticlePool pool(100);
@@ -590,10 +539,10 @@ TEST(烟花火箭升空测试) {
     rocket.init(config);
     
     TEST_ASSERT(rocket.getState() == FireworkRocket::State::Launched, 
-                "火箭初始状态应为 Launched");
+                "Rocket initial state should be Launched");
     
     Vector3 initialPos = rocket.getPosition();
-    TEST_ASSERT(initialPos.y < 0.0f, "初始位置应在下方");
+    TEST_ASSERT(initialPos.y < 0.0f, "Initial position should be below");
     
     const float dt = 0.05f;
     int frameCount = 0;
@@ -609,16 +558,16 @@ TEST(烟花火箭升空测试) {
         }
     }
     
-    TEST_ASSERT(exploded, "火箭应该已经爆炸");
-    TEST_ASSERT(frameCount > 10, "爆炸不应发生在太少帧后");
+    TEST_ASSERT(exploded, "Rocket should have exploded");
+    TEST_ASSERT(frameCount > 10, "Explosion should not happen too early");
     
-    std::cout << "      火箭在 " << frameCount << " 帧后爆炸" << std::endl;
+    LOG_INFO(std::string("Rocket exploded after ") + std::to_string(frameCount) + " frames");
     
     return true;
 }
 
-TEST(烟花类型爆炸测试) {
-    std::cout << "    测试各种烟花类型爆炸..." << std::endl;
+TEST(Firework_Type_Explosions) {
+    LOG_INFO("Testing various firework type explosions...");
     
     std::vector<FireworkType> types = {
         FireworkType::Standard,
@@ -655,23 +604,23 @@ TEST(烟花类型爆炸测试) {
         
         size_t afterParticles = pool.getActiveCount();
         
-        std::cout << "      类型 " << static_cast<int>(type) << ": " 
-                  << (afterParticles - initialParticles) << " 粒子创建" << std::endl;
+        LOG_INFO(std::string("Type ") + std::to_string(static_cast<int>(type)) + 
+                 ": " + std::to_string(afterParticles - initialParticles) + " particles created");
         
-        TEST_ASSERT(afterParticles > initialParticles, "爆炸后应创建粒子");
+        TEST_ASSERT(afterParticles > initialParticles, "Particles should be created after explosion");
     }
     
     return true;
 }
 
-TEST(烟花管理器测试) {
-    std::cout << "    测试烟花管理器..." << std::endl;
+TEST(Firework_Manager) {
+    LOG_INFO("Testing firework manager...");
     
     const size_t maxRockets = 5;
     FireworkManager manager(maxRockets);
     ParticlePool pool(1000);
     
-    TEST_ASSERT_EQUAL(0, manager.getActiveCount(), "初始活跃火箭数应为 0");
+    TEST_ASSERT_EQUAL(0, manager.getActiveCount(), "Initial active rockets should be 0");
     
     for (size_t i = 0; i < maxRockets; ++i) {
         FireworkConfig config;
@@ -679,14 +628,14 @@ TEST(烟花管理器测试) {
         config.targetPosition = Vector3(static_cast<float>(i), 5.0f, 0.0f);
         
         bool success = manager.createFirework(config);
-        TEST_ASSERT(success, "创建火箭失败");
+        TEST_ASSERT(success, "Failed to create rocket");
     }
     
-    TEST_ASSERT_EQUAL(maxRockets, manager.getActiveCount(), "所有火箭应被创建");
+    TEST_ASSERT_EQUAL(maxRockets, manager.getActiveCount(), "All rockets should be created");
     
     FireworkConfig overflowConfig;
     bool overflow = manager.createFirework(overflowConfig);
-    TEST_ASSERT(!overflow, "超出最大值时应返回 false");
+    TEST_ASSERT(!overflow, "Should return false when at maximum");
     
     for (int frame = 0; frame < 100; ++frame) {
         manager.update(0.1f, pool);
@@ -695,17 +644,17 @@ TEST(烟花管理器测试) {
     const auto& rockets = manager.getRockets();
     for (const auto& rocket : rockets) {
         TEST_ASSERT(rocket.getState() == FireworkRocket::State::Done, 
-                    "长时间更新后所有火箭应完成");
+                    "All rockets should be done after long update");
     }
     
     manager.clear();
-    TEST_ASSERT_EQUAL(0, manager.getActiveCount(), "清空后活跃火箭数应为 0");
+    TEST_ASSERT_EQUAL(0, manager.getActiveCount(), "Active count should be 0 after clear");
     
     return true;
 }
 
-TEST(随机发射逻辑测试) {
-    std::cout << "    测试随机发射逻辑..." << std::endl;
+TEST(Random_Launch_Logic) {
+    LOG_INFO("Testing random launch logic...");
     
     FireworkManager manager(10);
     
@@ -728,7 +677,7 @@ TEST(随机发射逻辑测试) {
         positions.push_back(targetPos);
     }
     
-    TEST_ASSERT_EQUAL(10, manager.getActiveCount(), "应创建 10 个随机烟花");
+    TEST_ASSERT_EQUAL(10, manager.getActiveCount(), "Should create 10 random fireworks");
     
     bool hasVariationX = false;
     bool hasVariationY = false;
@@ -740,37 +689,21 @@ TEST(随机发射逻辑测试) {
         if (std::abs(positions[i].z - positions[i-1].z) > 0.1f) hasVariationZ = true;
     }
     
-    TEST_ASSERT(hasVariationX, "X 坐标应有变化");
-    TEST_ASSERT(hasVariationY, "Y 坐标应有变化");
-    TEST_ASSERT(hasVariationZ, "Z 坐标应有变化");
+    TEST_ASSERT(hasVariationX, "X coordinates should have variation");
+    TEST_ASSERT(hasVariationY, "Y coordinates should have variation");
+    TEST_ASSERT(hasVariationZ, "Z coordinates should have variation");
     
     return true;
 }
 
-TEST_CATEGORY(性能与高并发测试)
+TEST_CATEGORY(Performance_Concurrency)
 
-TEST(大量粒子渲染测试) {
-    std::cout << "    测试大量粒子（1000+）渲染性能..." << std::endl;
+TEST(Many_Particles_Rendering) {
+    LOG_INFO("Testing many particles (1000+) rendering performance...");
     
-    if (!glfwInit()) {
-        TEST_ASSERT(false, "GLFW 初始化失败");
-    }
-    
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    
-    GLFWwindow* window = glfwCreateWindow(1280, 720, "Performance Test", nullptr, nullptr);
-    TEST_ASSERT(window != nullptr, "窗口创建失败");
-    glfwMakeContextCurrent(window);
+    GLFWContext ctx;
+    TEST_ASSERT(ctx.init(1280, 720, "Performance Test"), "GLFW context initialization failed");
     glfwSwapInterval(0);
-    
-    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
-        TEST_ASSERT(false, "GLAD 加载失败");
-    }
     
     const size_t particleCount = 2000;
     ParticlePool pool(particleCount);
@@ -789,12 +722,12 @@ TEST(大量粒子渲染测试) {
         pool.createParticle(config);
     }
     
-    TEST_ASSERT_EQUAL(particleCount, pool.getActiveCount(), "应创建所有粒子");
+    TEST_ASSERT_EQUAL(particleCount, pool.getActiveCount(), "Should create all particles");
     
-    printMemoryInfo("粒子创建后");
+    printMemoryInfo("After particle creation");
     
     Renderer renderer;
-    TEST_ASSERT(renderer.init(1280, 720), "渲染器初始化失败");
+    TEST_ASSERT(renderer.init(1280, 720), "Renderer initialization failed");
     
     Matrix4 viewMatrix = Matrix4::lookAt(
         Vector3(0.0f, 1.0f, 25.0f),
@@ -823,7 +756,7 @@ TEST(大量粒子渲染测试) {
         renderer.renderTrails(activeParticles, viewMatrix, projMatrix);
         renderer.renderParticles(activeParticles, viewMatrix, projMatrix);
         
-        glfwSwapBuffers(window);
+        glfwSwapBuffers(ctx.window);
         glfwPollEvents();
         
         double end = glfwGetTime();
@@ -833,52 +766,32 @@ TEST(大量粒子渲染测试) {
     double avgFrameTime = totalTime / testFrames * 1000.0;
     double fps = 1000.0 / avgFrameTime;
     
-    std::cout << "      平均帧时间: " << std::fixed << std::setprecision(2) << avgFrameTime << " ms" << std::endl;
-    std::cout << "      平均 FPS: " << std::fixed << std::setprecision(1) << fps << std::endl;
+    LOG_INFO(std::string("Average frame time: ") + std::to_string(avgFrameTime).substr(0, 5) + " ms");
+    LOG_INFO(std::string("Average FPS: ") + std::to_string(fps).substr(0, 5));
     
-    GLenum err = glGetError();
-    TEST_ASSERT(err == GL_NO_ERROR, "渲染测试后存在 OpenGL 错误");
+    TEST_ASSERT(ctx.checkError("after test") == GL_NO_ERROR, "OpenGL error after rendering test");
     
     renderer.cleanup();
     
-    printMemoryInfo("测试结束");
+    printMemoryInfo("After test");
     
-    glfwDestroyWindow(window);
-    glfwTerminate();
-    
-    TEST_ASSERT(fps > 30.0, "FPS 应高于 30");
+    TEST_ASSERT(fps > 30.0, "FPS should be above 30");
     
     return true;
 }
 
-TEST(连续发射内存测试) {
-    std::cout << "    测试连续发射 30 次烟花内存使用..." << std::endl;
+TEST(Continuous_Launch_Memory) {
+    LOG_INFO("Testing memory usage during 30 continuous launches...");
     
-    if (!glfwInit()) {
-        TEST_ASSERT(false, "GLFW 初始化失败");
-    }
-    
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    
-    GLFWwindow* window = glfwCreateWindow(800, 600, "Memory Test", nullptr, nullptr);
-    TEST_ASSERT(window != nullptr, "窗口创建失败");
-    glfwMakeContextCurrent(window);
-    
-    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
-        TEST_ASSERT(false, "GLAD 加载失败");
-    }
+    GLFWContext ctx;
+    TEST_ASSERT(ctx.init(800, 600, "Memory Test"), "GLFW context initialization failed");
     
     const size_t maxParticles = 10000;
     ParticlePool pool(maxParticles);
     FireworkManager manager(10);
     Renderer renderer;
     
-    TEST_ASSERT(renderer.init(800, 600), "渲染器初始化失败");
+    TEST_ASSERT(renderer.init(800, 600), "Renderer initialization failed");
     
     Matrix4 viewMatrix = Matrix4::lookAt(
         Vector3(0.0f, 1.0f, 25.0f),
@@ -892,7 +805,7 @@ TEST(连续发射内存测试) {
         0.1f, 100.0f
     );
     
-    printMemoryInfo("测试开始");
+    printMemoryInfo("Test start");
     double initialMem = TestFramework::instance().getMemoryUsageMB();
     
     const int launchCount = 30;
@@ -924,70 +837,50 @@ TEST(连续发射内存测试) {
             renderer.renderTrails(activeParticles, viewMatrix, projMatrix);
             renderer.renderParticles(activeParticles, viewMatrix, projMatrix);
             
-            glfwSwapBuffers(window);
+            glfwSwapBuffers(ctx.window);
             glfwPollEvents();
         }
         
         if (launch % 5 == 0) {
             double currentMem = TestFramework::instance().getMemoryUsageMB();
             memReadings.push_back(currentMem);
-            std::cout << "      发射 " << (launch + 1) << " 次后: " 
-                      << std::fixed << std::setprecision(2) << currentMem << " MB" << std::endl;
+            LOG_INFO(std::string("After ") + std::to_string(launch + 1) + 
+                     " launches: " + std::to_string(currentMem).substr(0, 5) + " MB");
         }
     }
     
     double finalMem = TestFramework::instance().getMemoryUsageMB();
     double memDiff = finalMem - initialMem;
     
-    std::cout << "      初始内存: " << std::fixed << std::setprecision(2) << initialMem << " MB" << std::endl;
-    std::cout << "      最终内存: " << std::fixed << std::setprecision(2) << finalMem << " MB" << std::endl;
-    std::cout << "      内存变化: " << std::fixed << std::setprecision(2) << memDiff << " MB" << std::endl;
+    LOG_INFO(std::string("Initial memory: ") + std::to_string(initialMem).substr(0, 5) + " MB");
+    LOG_INFO(std::string("Final memory: ") + std::to_string(finalMem).substr(0, 5) + " MB");
+    LOG_INFO(std::string("Memory difference: ") + std::to_string(memDiff).substr(0, 5) + " MB");
     
     pool.clear();
     manager.clear();
     renderer.cleanup();
     
-    printMemoryInfo("清理后");
+    printMemoryInfo("After cleanup");
     
-    GLenum err = glGetError();
-    TEST_ASSERT(err == GL_NO_ERROR, "测试后存在 OpenGL 错误");
+    TEST_ASSERT(ctx.checkError("after test") == GL_NO_ERROR, "OpenGL error after test");
     
-    glfwDestroyWindow(window);
-    glfwTerminate();
-    
-    TEST_ASSERT(memDiff < 50.0, "内存增长不应超过 50 MB");
+    TEST_ASSERT(memDiff < 50.0, "Memory growth should not exceed 50 MB");
     
     return true;
 }
 
-TEST(长时间运行稳定性测试) {
-    std::cout << "    测试长时间运行稳定性..." << std::endl;
+TEST(Long_Run_Stability) {
+    LOG_INFO("Testing long running stability...");
     
-    if (!glfwInit()) {
-        TEST_ASSERT(false, "GLFW 初始化失败");
-    }
-    
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    
-    GLFWwindow* window = glfwCreateWindow(800, 600, "Stability Test", nullptr, nullptr);
-    TEST_ASSERT(window != nullptr, "窗口创建失败");
-    glfwMakeContextCurrent(window);
+    GLFWContext ctx;
+    TEST_ASSERT(ctx.init(800, 600, "Stability Test"), "GLFW context initialization failed");
     glfwSwapInterval(0);
-    
-    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
-        TEST_ASSERT(false, "GLAD 加载失败");
-    }
     
     ParticlePool pool(5000);
     FireworkManager manager(5);
     Renderer renderer;
     
-    TEST_ASSERT(renderer.init(800, 600), "渲染器初始化失败");
+    TEST_ASSERT(renderer.init(800, 600), "Renderer initialization failed");
     
     Matrix4 viewMatrix = Matrix4::lookAt(
         Vector3(0.0f, 1.0f, 25.0f),
@@ -1006,8 +899,6 @@ TEST(长时间运行稳定性测试) {
     double minFPS = 1000.0;
     double maxFPS = 0.0;
     double totalFPS = 0.0;
-    
-    double frameStart = glfwGetTime();
     
     for (int frame = 0; frame < totalFrames; ++frame) {
         double frameStartTime = glfwGetTime();
@@ -1039,13 +930,13 @@ TEST(长时间运行稳定性测试) {
         renderer.renderTrails(activeParticles, viewMatrix, projMatrix);
         renderer.renderParticles(activeParticles, viewMatrix, projMatrix);
         
-        glfwSwapBuffers(window);
+        glfwSwapBuffers(ctx.window);
         glfwPollEvents();
         
-        GLenum err = glGetError();
+        GLenum err = ctx.checkError("during frame");
         if (err != GL_NO_ERROR) {
-            std::cerr << "OpenGL error at frame " << frame << std::endl;
-            TEST_ASSERT(false, "运行期间存在 OpenGL 错误");
+            LOG_ERROR(std::string("OpenGL error at frame ") + std::to_string(frame));
+            TEST_ASSERT(false, "OpenGL error during execution");
         }
         
         double frameEndTime = glfwGetTime();
@@ -1059,56 +950,37 @@ TEST(长时间运行稳定性测试) {
     
     double avgFPS = totalFPS / totalFrames;
     
-    std::cout << "      运行 " << totalFrames << " 帧" << std::endl;
-    std::cout << "      平均 FPS: " << std::fixed << std::setprecision(1) << avgFPS << std::endl;
-    std::cout << "      最低 FPS: " << std::fixed << std::setprecision(1) << minFPS << std::endl;
-    std::cout << "      最高 FPS: " << std::fixed << std::setprecision(1) << maxFPS << std::endl;
+    LOG_INFO(std::string("Ran ") + std::to_string(totalFrames) + " frames");
+    LOG_INFO(std::string("Average FPS: ") + std::to_string(avgFPS).substr(0, 5));
+    LOG_INFO(std::string("Minimum FPS: ") + std::to_string(minFPS).substr(0, 5));
+    LOG_INFO(std::string("Maximum FPS: ") + std::to_string(maxFPS).substr(0, 5));
     
     pool.clear();
     manager.clear();
     renderer.cleanup();
     
-    glfwDestroyWindow(window);
-    glfwTerminate();
-    
-    TEST_ASSERT(minFPS > 20.0, "最低 FPS 应高于 20");
+    TEST_ASSERT(minFPS > 20.0, "Minimum FPS should be above 20");
     
     return true;
 }
 
-TEST_CATEGORY(异常与边界测试)
+TEST_CATEGORY(Exception_Boundary)
 
-TEST(窗口大小调整测试) {
-    std::cout << "    测试窗口大小调整..." << std::endl;
+TEST(Window_Resize) {
+    LOG_INFO("Testing window resize...");
     
-    if (!glfwInit()) {
-        TEST_ASSERT(false, "GLFW 初始化失败");
-    }
-    
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    
-    GLFWwindow* window = glfwCreateWindow(800, 600, "Resize Test", nullptr, nullptr);
-    TEST_ASSERT(window != nullptr, "窗口创建失败");
-    glfwMakeContextCurrent(window);
-    
-    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
-        TEST_ASSERT(false, "GLAD 加载失败");
-    }
+    GLFWContext ctx;
+    TEST_ASSERT(ctx.init(800, 600, "Resize Test"), "GLFW context initialization failed");
     
     Renderer renderer;
-    TEST_ASSERT(renderer.init(800, 600), "渲染器初始化失败");
+    TEST_ASSERT(renderer.init(800, 600), "Renderer initialization failed");
     
     glViewport(0, 0, 800, 600);
     
     GLint viewport[4];
     glGetIntegerv(GL_VIEWPORT, viewport);
-    TEST_ASSERT_EQUAL(800, viewport[2], "初始视口宽度错误");
-    TEST_ASSERT_EQUAL(600, viewport[3], "初始视口高度错误");
+    TEST_ASSERT_EQUAL(800, viewport[2], "Initial viewport width incorrect");
+    TEST_ASSERT_EQUAL(600, viewport[3], "Initial viewport height incorrect");
     
     std::vector<std::pair<int, int>> sizes = {
         {100, 100},
@@ -1131,52 +1003,33 @@ TEST(窗口大小调整测试) {
         
         glClearColor(0.1f, 0.1f, 0.2f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
-        glfwSwapBuffers(window);
+        glfwSwapBuffers(ctx.window);
         
-        GLenum err = glGetError();
+        GLenum err = ctx.checkError("after resize");
         std::ostringstream oss;
-        oss << "调整到 " << w << "x" << h << " 时存在错误";
+        oss << "Error when resizing to " << w << "x" << h;
         TEST_ASSERT(err == GL_NO_ERROR, oss.str());
         
-        std::cout << "      调整到 " << w << "x" << h << " - OK" << std::endl;
+        LOG_INFO(std::string("Resized to ") + std::to_string(w) + "x" + std::to_string(h) + " - OK");
     }
     
     renderer.cleanup();
     
-    glfwDestroyWindow(window);
-    glfwTerminate();
-    
     return true;
 }
 
-TEST(快速连续点击测试) {
-    std::cout << "    测试快速连续发射烟花..." << std::endl;
+TEST(Rapid_Continuous_Clicks) {
+    LOG_INFO("Testing rapid continuous firework launches...");
     
-    if (!glfwInit()) {
-        TEST_ASSERT(false, "GLFW 初始化失败");
-    }
-    
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    
-    GLFWwindow* window = glfwCreateWindow(800, 600, "Rapid Click Test", nullptr, nullptr);
-    TEST_ASSERT(window != nullptr, "窗口创建失败");
-    glfwMakeContextCurrent(window);
-    
-    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
-        TEST_ASSERT(false, "GLAD 加载失败");
-    }
+    GLFWContext ctx;
+    TEST_ASSERT(ctx.init(800, 600, "Rapid Click Test"), "GLFW context initialization failed");
     
     const size_t maxParticles = 10000;
     ParticlePool pool(maxParticles);
     FireworkManager manager(20);
     Renderer renderer;
     
-    TEST_ASSERT(renderer.init(800, 600), "渲染器初始化失败");
+    TEST_ASSERT(renderer.init(800, 600), "Renderer initialization failed");
     
     Matrix4 viewMatrix = Matrix4::lookAt(
         Vector3(0.0f, 1.0f, 25.0f),
@@ -1192,7 +1045,7 @@ TEST(快速连续点击测试) {
     
     const int rapidLaunches = 50;
     
-    std::cout << "      快速发射 " << rapidLaunches << " 次烟花..." << std::endl;
+    LOG_INFO(std::string("Rapid launching ") + std::to_string(rapidLaunches) + " fireworks...");
     
     for (int i = 0; i < rapidLaunches; ++i) {
         Vector3 targetPos(
@@ -1210,7 +1063,7 @@ TEST(快速连续点击测试) {
         manager.createRandomFirework(launchPos, targetPos);
     }
     
-    std::cout << "      更新和渲染中..." << std::endl;
+    LOG_INFO("Updating and rendering...");
     
     for (int frame = 0; frame < 300; ++frame) {
         manager.update(0.016f, pool);
@@ -1222,153 +1075,131 @@ TEST(快速连续点击测试) {
         renderer.renderTrails(activeParticles, viewMatrix, projMatrix);
         renderer.renderParticles(activeParticles, viewMatrix, projMatrix);
         
-        glfwSwapBuffers(window);
+        glfwSwapBuffers(ctx.window);
         glfwPollEvents();
         
-        GLenum err = glGetError();
+        GLenum err = ctx.checkError("during frame");
         if (err != GL_NO_ERROR) {
-            std::cerr << "OpenGL error at frame " << frame << std::endl;
-            TEST_ASSERT(false, "快速发射测试期间存在 OpenGL 错误");
+            LOG_ERROR(std::string("OpenGL error at frame ") + std::to_string(frame));
+            TEST_ASSERT(false, "OpenGL error during rapid launch test");
         }
     }
     
-    std::cout << "      测试完成，无崩溃" << std::endl;
+    LOG_INFO("Test completed without crash");
     
     pool.clear();
     manager.clear();
     renderer.cleanup();
     
-    GLenum err = glGetError();
-    TEST_ASSERT(err == GL_NO_ERROR, "测试结束后存在 OpenGL 错误");
-    
-    glfwDestroyWindow(window);
-    glfwTerminate();
+    TEST_ASSERT(ctx.checkError("after test") == GL_NO_ERROR, "OpenGL error after test");
     
     return true;
 }
 
-TEST(资源释放测试) {
-    std::cout << "    测试资源释放流程..." << std::endl;
+TEST(Resource_Release) {
+    LOG_INFO("Testing resource release process...");
     
-    printMemoryInfo("测试开始");
+    printMemoryInfo("Test start");
     double initialMem = TestFramework::instance().getMemoryUsageMB();
     
-    if (!glfwInit()) {
-        TEST_ASSERT(false, "GLFW 初始化失败");
-    }
-    
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    
-    GLFWwindow* window = glfwCreateWindow(800, 600, "Cleanup Test", nullptr, nullptr);
-    TEST_ASSERT(window != nullptr, "窗口创建失败");
-    glfwMakeContextCurrent(window);
-    
-    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
-        TEST_ASSERT(false, "GLAD 加载失败");
-    }
-    
     {
-        ParticlePool pool(5000);
-        FireworkManager manager(10);
-        Renderer renderer;
+        GLFWContext ctx;
+        TEST_ASSERT(ctx.init(800, 600, "Cleanup Test"), "GLFW context initialization failed");
         
-        TEST_ASSERT(renderer.init(800, 600), "渲染器初始化失败");
-        
-        for (int i = 0; i < 5; ++i) {
-            FireworkConfig config;
-            config.launchPosition = Vector3(0, -5, 0);
-            config.targetPosition = Vector3(0, 5, 0);
-            config.particleCount = 200;
-            manager.createFirework(config);
+        {
+            ParticlePool pool(5000);
+            FireworkManager manager(10);
+            Renderer renderer;
+            
+            TEST_ASSERT(renderer.init(800, 600), "Renderer initialization failed");
+            
+            for (int i = 0; i < 5; ++i) {
+                FireworkConfig config;
+                config.launchPosition = Vector3(0, -5, 0);
+                config.targetPosition = Vector3(0, 5, 0);
+                config.particleCount = 200;
+                manager.createFirework(config);
+            }
+            
+            for (int frame = 0; frame < 100; ++frame) {
+                manager.update(0.016f, pool);
+                pool.update(0.016f);
+            }
+            
+            printMemoryInfo("After resource creation");
+            
+            pool.clear();
+            manager.clear();
+            renderer.cleanup();
         }
         
-        for (int frame = 0; frame < 100; ++frame) {
-            manager.update(0.016f, pool);
-            pool.update(0.016f);
-        }
+        printMemoryInfo("After object destruction");
         
-        printMemoryInfo("资源创建后");
-        
-        pool.clear();
-        manager.clear();
-        renderer.cleanup();
+        TEST_ASSERT(ctx.checkError("after cleanup") == GL_NO_ERROR, "OpenGL error after cleanup");
     }
     
-    printMemoryInfo("对象析构后");
-    
-    GLenum err = glGetError();
-    TEST_ASSERT(err == GL_NO_ERROR, "清理后存在 OpenGL 错误");
-    
-    glfwDestroyWindow(window);
-    glfwTerminate();
-    
-    printMemoryInfo("GLFW 终止后");
+    printMemoryInfo("After GLFW termination");
     
     double finalMem = TestFramework::instance().getMemoryUsageMB();
     double memDiff = finalMem - initialMem;
     
-    std::cout << "      初始内存: " << std::fixed << std::setprecision(2) << initialMem << " MB" << std::endl;
-    std::cout << "      最终内存: " << std::fixed << std::setprecision(2) << finalMem << " MB" << std::endl;
-    std::cout << "      差值: " << std::fixed << std::setprecision(2) << memDiff << " MB" << std::endl;
+    LOG_INFO(std::string("Initial memory: ") + std::to_string(initialMem).substr(0, 5) + " MB");
+    LOG_INFO(std::string("Final memory: ") + std::to_string(finalMem).substr(0, 5) + " MB");
+    LOG_INFO(std::string("Difference: ") + std::to_string(memDiff).substr(0, 5) + " MB");
     
     return true;
 }
 
-TEST(粒子池边界测试) {
-    std::cout << "    测试粒子池边界情况..." << std::endl;
+TEST(Particle_Pool_Boundary) {
+    LOG_INFO("Testing particle pool boundary cases...");
     
     const size_t smallSize = 10;
     ParticlePool pool(smallSize);
     
-    TEST_ASSERT_EQUAL(smallSize, pool.getMaxCount(), "最大数量错误");
-    TEST_ASSERT_EQUAL(0, pool.getActiveCount(), "初始活跃数量错误");
+    TEST_ASSERT_EQUAL(smallSize, pool.getMaxCount(), "Max count incorrect");
+    TEST_ASSERT_EQUAL(0, pool.getActiveCount(), "Initial active count incorrect");
     
     ParticleConfig config;
     config.lifeTime = 1.0f;
     
     for (size_t i = 0; i < smallSize; ++i) {
         Particle* p = pool.createParticle(config);
-        TEST_ASSERT(p != nullptr, "创建粒子失败");
+        TEST_ASSERT(p != nullptr, "Failed to create particle");
     }
     
-    TEST_ASSERT_EQUAL(smallSize, pool.getActiveCount(), "所有粒子应活跃");
+    TEST_ASSERT_EQUAL(smallSize, pool.getActiveCount(), "All particles should be active");
     
     Particle* overflow = pool.createParticle(config);
-    TEST_ASSERT(overflow == nullptr, "溢出时应返回 nullptr");
+    TEST_ASSERT(overflow == nullptr, "Should return nullptr when overflowing");
     
     auto active = pool.getActiveParticles();
-    TEST_ASSERT_EQUAL(static_cast<size_t>(smallSize), active.size(), "活跃列表大小错误");
+    TEST_ASSERT_EQUAL(static_cast<size_t>(smallSize), active.size(), "Active list size incorrect");
     
     pool.update(2.0f);
-    TEST_ASSERT_EQUAL(0, pool.getActiveCount(), "生命周期结束后应无活跃粒子");
+    TEST_ASSERT_EQUAL(0, pool.getActiveCount(), "Should have 0 active after lifetime");
     
     for (size_t i = 0; i < smallSize; ++i) {
         Particle* p = pool.createParticle(config);
-        TEST_ASSERT(p != nullptr, "回收后应能重新创建粒子");
+        TEST_ASSERT(p != nullptr, "Should be able to recreate particles after recycle");
     }
     
-    TEST_ASSERT_EQUAL(smallSize, pool.getActiveCount(), "重新创建后数量应正确");
+    TEST_ASSERT_EQUAL(smallSize, pool.getActiveCount(), "Count should be correct after recreation");
     
     pool.clear();
-    TEST_ASSERT_EQUAL(0, pool.getActiveCount(), "清空后应为 0");
+    TEST_ASSERT_EQUAL(0, pool.getActiveCount(), "Should be 0 after clear");
     
     for (size_t i = 0; i < smallSize / 2; ++i) {
         pool.createParticle(config);
     }
     
     pool.clear();
-    TEST_ASSERT_EQUAL(0, pool.getActiveCount(), "部分填充后清空应为 0");
+    TEST_ASSERT_EQUAL(0, pool.getActiveCount(), "Should be 0 after partial clear");
     
     return true;
 }
 
-TEST(无效参数处理测试) {
-    std::cout << "    测试无效参数处理..." << std::endl;
+TEST(Invalid_Parameter_Handling) {
+    LOG_INFO("Testing invalid parameter handling...");
     
     Particle particle;
     
@@ -1377,40 +1208,66 @@ TEST(无效参数处理测试) {
     config.position = Vector3(0, 0, 0);
     
     particle.init(config);
-    TEST_ASSERT(particle.isAlive, "负生命周期仍应初始化");
+    TEST_ASSERT(particle.isAlive, "Should initialize with negative lifetime");
     
     particle.update(0.1f);
-    TEST_ASSERT(!particle.isAlive, "负生命周期应立即死亡");
+    TEST_ASSERT(!particle.isAlive, "Should die immediately with negative lifetime");
     
     ParticlePool pool(100);
     
     config.lifeTime = 0.0f;
     Particle* p = pool.createParticle(config);
-    TEST_ASSERT(p != nullptr, "零生命周期应创建粒子");
+    TEST_ASSERT(p != nullptr, "Should create particle with zero lifetime");
     
     pool.update(0.0f);
     pool.update(-0.1f);
     
     Renderer renderer;
     
-    TEST_ASSERT(!renderer.init(0, 600), "零宽度初始化应失败");
-    TEST_ASSERT(!renderer.init(800, 0), "零高度初始化应失败");
-    TEST_ASSERT(!renderer.init(-100, 600), "负宽度初始化应失败");
+    TEST_ASSERT(!renderer.init(0, 600), "Should fail with zero width");
+    TEST_ASSERT(!renderer.init(800, 0), "Should fail with zero height");
+    TEST_ASSERT(!renderer.init(-100, 600), "Should fail with negative width");
     
     return true;
 }
 
 int main(int argc, char* argv[]) {
-    std::cout << "========================================" << std::endl;
-    std::cout << "  FireworkGL 单元测试启动" << std::endl;
-    std::cout << "========================================" << std::endl;
-    std::cout << std::endl;
+    TestLog::init();
     
-    TestFramework::instance().runAllTests();
+    LOG_INFO("========================================");
+    LOG_INFO("  FireworkGL Test Suite");
+    LOG_INFO("========================================");
+    LOG_INFO("");
     
-    std::cout << std::endl;
-    std::cout << "按 Enter 键退出...";
+    size_t registeredTests = TestFramework::instance().getTestCount();
+    LOG_INFO(std::string("Total tests registered: ") + std::to_string(registeredTests));
+    
+    if (registeredTests == 0) {
+        LOG_ERROR("No tests registered! This may indicate a linker or initialization issue.");
+        LOG_ERROR("Check if test macros are being properly executed before main().");
+        TestLog::shutdown();
+        return 1;
+    }
+    
+    try {
+        TestFramework::instance().runAllTests();
+    } catch (const std::exception& e) {
+        LOG_ERROR(std::string("Unhandled exception in test framework: ") + e.what());
+        TestLog::shutdown();
+        return 1;
+    } catch (...) {
+        LOG_ERROR("Unknown unhandled exception in test framework");
+        TestLog::shutdown();
+        return 1;
+    }
+    
+    LOG_INFO("");
+    LOG_INFO("Test execution completed. Check test_output.log for details.");
+    LOG_INFO("Press Enter to exit...");
+    
     std::cin.ignore();
+    
+    TestLog::shutdown();
     
     return 0;
 }

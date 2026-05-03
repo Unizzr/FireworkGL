@@ -8,16 +8,88 @@
 #include <chrono>
 #include <functional>
 #include <iomanip>
+#include <fstream>
+#include <mutex>
+#include <stdexcept>
 
 #ifdef _WIN32
 #include <windows.h>
 #include <psapi.h>
 #endif
 
+namespace TestLog {
+    enum LogLevel {
+        LVL_DEBUG = 0,
+        LVL_INFO = 1,
+        LVL_WARNING = 2,
+        LVL_ERROR = 3
+    };
+    
+    inline LogLevel currentLevel = LVL_INFO;
+    inline bool logToFile = false;
+    inline std::ofstream logFile;
+    inline std::mutex logMutex;
+    
+    inline void initConsoleEncoding() {
+#ifdef _WIN32
+        SetConsoleOutputCP(CP_UTF8);
+        SetConsoleCP(CP_UTF8);
+#endif
+    }
+    
+    inline void init() {
+        initConsoleEncoding();
+        
+        logToFile = true;
+        logFile.open("test_output.log", std::ios::out | std::ios::trunc);
+    }
+    
+    inline void shutdown() {
+        if (logFile.is_open()) {
+            logFile.close();
+        }
+    }
+    
+    inline void setLevel(LogLevel level) {
+        currentLevel = level;
+    }
+    
+    inline const char* levelToString(LogLevel level) {
+        switch (level) {
+            case LVL_DEBUG:   return "DEBUG";
+            case LVL_INFO:    return "INFO";
+            case LVL_WARNING: return "WARN";
+            case LVL_ERROR:   return "ERROR";
+            default:          return "UNKNOWN";
+        }
+    }
+    
+    template<typename T>
+    void log(LogLevel level, const T& message) {
+        std::lock_guard<std::mutex> lock(logMutex);
+        if (level < currentLevel) return;
+        
+        const char* prefix = levelToString(level);
+        
+        std::cout << "[" << prefix << "] " << message << std::endl;
+        
+        if (logToFile && logFile.is_open()) {
+            logFile << "[" << prefix << "] " << message << std::endl;
+        }
+    }
+}
+
+#define LOG_DEBUG(msg) TestLog::log(TestLog::LVL_DEBUG, msg)
+#define LOG_INFO(msg) TestLog::log(TestLog::LVL_INFO, msg)
+#define LOG_WARN(msg) TestLog::log(TestLog::LVL_WARNING, msg)
+#define LOG_ERROR(msg) TestLog::log(TestLog::LVL_ERROR, msg)
+
 #define TEST_ASSERT(condition, message) \
     do { \
         if (!(condition)) { \
-            TestFramework::instance().addFailure(__FILE__, __LINE__, #condition, message); \
+            std::ostringstream oss; \
+            oss << message; \
+            TestFramework::instance().addFailure(__FILE__, __LINE__, #condition, oss.str()); \
             return false; \
         } \
     } while(0)
@@ -78,11 +150,16 @@ public:
     }
 
     void registerTest(const std::string& name, std::function<bool()> func) {
+        LOG_INFO(std::string("Registering test: ") + name);
         m_tests.push_back({m_currentCategory, name, func});
     }
 
     void addFailure(const std::string& file, int line, 
                     const std::string& condition, const std::string& message) {
+        LOG_ERROR(std::string("Test failed: ") + file + ":" + std::to_string(line));
+        LOG_ERROR(std::string("  Condition: ") + condition);
+        LOG_ERROR(std::string("  Message: ") + message);
+        
         FailureInfo info;
         info.file = file;
         info.line = line;
@@ -104,27 +181,31 @@ public:
     }
 
     void runAllTests() {
-        std::cout << "========================================" << std::endl;
-        std::cout << "  FireworkGL Test Suite" << std::endl;
-        std::cout << "========================================" << std::endl;
-        std::cout << std::endl;
+        LOG_INFO("========================================");
+        LOG_INFO("  FireworkGL Test Suite");
+        LOG_INFO("========================================");
+        LOG_INFO("");
 
         m_results.clear();
         int totalTests = 0;
         int passedTests = 0;
         std::string currentCategory;
 
+        LOG_INFO(std::string("Total tests registered: ") + std::to_string(m_tests.size()));
+
         for (const auto& test : m_tests) {
             if (test.category != currentCategory) {
                 if (!currentCategory.empty()) {
-                    std::cout << std::endl;
+                    LOG_INFO("");
                 }
                 currentCategory = test.category;
-                std::cout << "[" << currentCategory << "]" << std::endl;
+                LOG_INFO("[" + currentCategory + "]");
             }
 
             totalTests++;
             TestResult result(test.name);
+            
+            LOG_INFO(std::string("Running test: ") + test.name);
             
             auto start = std::chrono::high_resolution_clock::now();
             
@@ -134,9 +215,11 @@ public:
                 testPassed = test.func() && !hasFailures();
             } catch (const std::exception& e) {
                 result.message = std::string("Exception: ") + e.what();
+                LOG_ERROR(std::string("Exception caught: ") + e.what());
                 testPassed = false;
             } catch (...) {
                 result.message = "Unknown exception";
+                LOG_ERROR("Unknown exception caught");
                 testPassed = false;
             }
             
@@ -148,8 +231,12 @@ public:
                 passedTests++;
                 std::cout << "  [PASS] " << test.name 
                           << " (" << std::fixed << std::setprecision(2) << result.durationMs << "ms)" << std::endl;
+                LOG_INFO(std::string("  [PASS] ") + test.name + 
+                         " (" + std::to_string(result.durationMs) + "ms)");
             } else {
                 std::cout << "  [FAIL] " << test.name << std::endl;
+                LOG_ERROR(std::string("  [FAIL] ") + test.name);
+                
                 for (const auto& failure : m_failures) {
                     std::cout << "         File: " << failure.file << ":" << failure.line << std::endl;
                     std::cout << "         Condition: " << failure.condition << std::endl;
@@ -163,20 +250,20 @@ public:
             m_results.push_back(result);
         }
 
-        std::cout << std::endl;
-        std::cout << "========================================" << std::endl;
-        std::cout << "  Test Summary" << std::endl;
-        std::cout << "========================================" << std::endl;
-        std::cout << "  Total:  " << totalTests << std::endl;
-        std::cout << "  Passed: " << passedTests << std::endl;
-        std::cout << "  Failed: " << (totalTests - passedTests) << std::endl;
+        LOG_INFO("");
+        LOG_INFO("========================================");
+        LOG_INFO("  Test Summary");
+        LOG_INFO("========================================");
+        LOG_INFO("  Total:  " + std::to_string(totalTests));
+        LOG_INFO("  Passed: " + std::to_string(passedTests));
+        LOG_INFO("  Failed: " + std::to_string(totalTests - passedTests));
         
         if (passedTests == totalTests) {
-            std::cout << std::endl;
-            std::cout << "  [SUCCESS] All tests passed!" << std::endl;
+            LOG_INFO("");
+            LOG_INFO("  [SUCCESS] All tests passed!");
         } else {
-            std::cout << std::endl;
-            std::cout << "  [FAILURE] Some tests failed!" << std::endl;
+            LOG_INFO("");
+            LOG_INFO("  [FAILURE] Some tests failed!");
         }
     }
 
@@ -192,6 +279,14 @@ public:
 
     double getMemoryUsageMB() {
         return static_cast<double>(getMemoryUsage()) / (1024.0 * 1024.0);
+    }
+
+    const std::vector<TestResult>& getResults() const {
+        return m_results;
+    }
+
+    size_t getTestCount() const {
+        return m_tests.size();
     }
 
 private:
@@ -212,6 +307,7 @@ private:
 class TestCategory {
 public:
     TestCategory(const std::string& name) {
+        LOG_INFO(std::string("Setting test category: ") + name);
         TestFramework::instance().setCategory(name);
     }
 };
@@ -225,7 +321,8 @@ public:
 
 inline void printMemoryInfo(const std::string& label) {
     double memMB = TestFramework::instance().getMemoryUsageMB();
-    std::cout << "    [MEM] " << label << ": " << std::fixed << std::setprecision(2) << memMB << " MB" << std::endl;
+    LOG_INFO(std::string("[MEM] ") + label + ": " + 
+             std::to_string(static_cast<int>(memMB * 100) / 100.0) + " MB");
 }
 
 #endif
