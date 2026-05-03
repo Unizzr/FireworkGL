@@ -4,23 +4,25 @@
  * 
  * 这是一个高性能的 3D 烟花粒子特效系统，核心特性：
  * - 现代 OpenGL 实例化渲染，支持数万粒子同时流畅运行
- * - 真实物理模拟（重力、空气阻力、碰撞检测）
- * - 10 种烟花效果（球形、菊花、牡丹、垂柳、环形、棕榈、双层、闪烁、金色雨、爆裂）
+ * - 真实物理模拟（重力、空气阻力）
+ * - 10 种烟花效果
  * - 鼠标交互（点击屏幕任意位置触发烟花）
  * - 自动发射系统
- * 
- * 性能优化：
- * - 对象池模式：避免频繁内存分配
- * - 实例化渲染：一次绘制调用渲染所有粒子
- * - 数据批处理：一次性上传所有顶点数据
- * - 状态缓存：避免重复的 OpenGL 状态切换
  * 
  * @author FireworkGL Team
  * @date 2024
  */
 
+// Windows 头文件 - 用于控制台编码设置
+#ifdef _WIN32
+#include <windows.h>
+#include <io.h>
+#include <fcntl.h>
+#endif
+
 #include <iostream>
 #include <string>
+#include <sstream>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
@@ -34,76 +36,58 @@
 
 /**
  * @brief 全局随机数生成器
- * 
- * 在 Random.h 中声明，在此处定义。
- * 用于所有需要随机数的地方，确保随机性和性能。
  */
 Random g_random;
 
 // ==================== 应用配置 ====================
 
-/**
- * @brief 应用程序配置结构体
- * 
- * 包含所有可配置的参数，便于调整和扩展。
- */
 struct AppConfig {
     // 窗口配置
     int windowWidth = 1280;
     int windowHeight = 720;
-    const char* windowTitle = "FireworkGL - 3D 烟花粒子特效模拟器";
+    const char* windowTitle = "FireworkGL - 3D Firework Particle Simulator";
     bool fullscreen = false;
     bool vsync = true;
 
     // 粒子系统配置
-    size_t maxParticles = 20000;       // 最大粒子数量
-    size_t maxRockets = 50;             // 最大同时发射的烟花数量
+    size_t maxParticles = 15000;       // 减少粒子数，提高稳定性
+    size_t maxRockets = 30;
 
     // 相机配置
-    float cameraDistance = 20.0f;       // 相机距离
-    float cameraFOV = 60.0f;            // 视场角（度）
-    float nearPlane = 0.1f;              // 近裁剪面
-    float farPlane = 100.0f;             // 远裁剪面
+    float cameraDistance = 25.0f;
+    float cameraFOV = 60.0f;
+    float nearPlane = 0.1f;
+    float farPlane = 100.0f;
 
     // 自动发射配置
-    float autoLaunchInterval = 1.5f;    // 自动发射间隔（秒）
-    float autoLaunchMinInterval = 0.5f;  // 最小间隔
-    float autoLaunchMaxInterval = 3.0f;  // 最大间隔
-    bool enableAutoLaunch = true;        // 是否启用自动发射
+    float autoLaunchInterval = 2.0f;
+    float autoLaunchMinInterval = 1.0f;
+    float autoLaunchMaxInterval = 4.0f;
+    bool enableAutoLaunch = true;
 
     // 性能统计
-    bool showFPS = true;                 // 是否显示 FPS
+    bool showFPS = true;
 };
 
-/**
- * @brief 应用程序状态结构体
- * 
- * 跟踪应用程序的运行时状态。
- */
 struct AppState {
-    // 时间
-    float deltaTime = 0.0f;              // 帧时间间隔
-    float lastFrameTime = 0.0f;          // 上一帧时间
-    float totalTime = 0.0f;              // 总运行时间
+    float deltaTime = 0.0f;
+    float lastFrameTime = 0.0f;
+    float totalTime = 0.0f;
 
-    // 自动发射
-    float timeSinceLastLaunch = 0.0f;    // 距离上次发射的时间
-    float nextLaunchInterval = 1.5f;     // 下次发射间隔
+    float timeSinceLastLaunch = 0.0f;
+    float nextLaunchInterval = 2.0f;
 
-    // 鼠标
-    bool mouseLeftPressed = false;       // 鼠标左键是否按下
-    double mouseX = 0.0;                 // 鼠标 X 坐标
-    double mouseY = 0.0;                 // 鼠标 Y 坐标
+    bool mouseLeftPressed = false;
+    double mouseX = 0.0;
+    double mouseY = 0.0;
 
-    // 性能
-    int frameCount = 0;                   // 帧计数
-    float fpsTimer = 0.0f;               // FPS 计时器
-    float currentFPS = 60.0f;            // 当前 FPS
+    int frameCount = 0;
+    float fpsTimer = 0.0f;
+    float currentFPS = 60.0f;
 
-    // 窗口大小变化
-    bool windowResized = false;           // 窗口是否被调整大小
-    int newWidth = 0;                     // 新宽度
-    int newHeight = 0;                    // 新高度
+    bool windowResized = false;
+    int newWidth = 0;
+    int newHeight = 0;
 };
 
 // ==================== 全局状态 ====================
@@ -122,35 +106,125 @@ void launchRandomFirework();
 void launchFireworkOfType(FireworkType type);
 Vector3 screenToWorld(double screenX, double screenY);
 
-// ==================== GLFW 回调函数 ====================
+// ==================== 错误日志工具函数 ====================
 
 /**
- * @brief 窗口大小变化回调
- * @param window GLFW 窗口
- * @param width 新宽度
- * @param height 新高度
+ * @brief 打印错误信息到控制台
+ * @param errorType 错误类型
+ * @param message 错误消息
  */
+void printError(const char* errorType, const std::string& message) {
+    std::cerr << "[ERROR] [" << errorType << "] " << message << std::endl;
+}
+
+/**
+ * @brief 打印信息到控制台
+ * @param message 信息消息
+ */
+void printInfo(const std::string& message) {
+    std::cout << "[INFO] " << message << std::endl;
+}
+
+/**
+ * @brief 打印警告到控制台
+ * @param message 警告消息
+ */
+void printWarning(const std::string& message) {
+    std::cerr << "[WARNING] " << message << std::endl;
+}
+
+// ==================== GLFW 错误回调 ====================
+
+/**
+ * @brief GLFW 错误回调函数
+ * @param errorCode 错误代码
+ * @param description 错误描述
+ */
+void glfwErrorCallback(int errorCode, const char* description) {
+    std::ostringstream oss;
+    oss << "GLFW Error Code: " << errorCode << " - " << description;
+    printError("GLFW", oss.str());
+}
+
+// ==================== OpenGL 调试回调（如果可用）====================
+
+#ifdef DEBUG
+/**
+ * @brief OpenGL 调试消息回调
+ */
+void APIENTRY glDebugCallback(GLenum source, GLenum type, GLuint id, 
+                               GLenum severity, GLsizei length, 
+                               const GLchar* message, const void* userParam) {
+    // 忽略一些不重要的通知
+    if (severity == GL_DEBUG_SEVERITY_NOTIFICATION) {
+        return;
+    }
+
+    std::ostringstream oss;
+    oss << "OpenGL Debug Message: " << message;
+    
+    if (type == GL_DEBUG_TYPE_ERROR) {
+        printError("OpenGL", oss.str());
+    } else if (type == GL_DEBUG_TYPE_DEPRECATED_BEHAVIOR) {
+        printWarning(oss.str());
+    } else {
+        printInfo(oss.str());
+    }
+}
+#endif
+
+// ==================== 控制台编码设置 ====================
+
+#ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
+#define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004
+#endif
+
+/**
+ * @brief 设置 Windows 控制台编码为 UTF-8
+ * @return 是否成功
+ */
+bool setupConsoleEncoding() {
+#ifdef _WIN32
+    // 设置控制台输出编码为 UTF-8
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+    
+    // 尝试启用虚拟终端处理（用于颜色等）
+    HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (hOut != INVALID_HANDLE_VALUE) {
+        DWORD dwMode = 0;
+        if (GetConsoleMode(hOut, &dwMode)) {
+            dwMode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+            SetConsoleMode(hOut, dwMode);
+        }
+    }
+    
+    std::cout << "[INFO] Console encoding set to UTF-8 (Windows)" << std::endl;
+    return true;
+#else
+    // 非 Windows 系统通常默认 UTF-8
+    std::cout << "[INFO] Console encoding: system default (assuming UTF-8)" << std::endl;
+    return true;
+#endif
+}
+
+// ==================== GLFW 回调函数 ====================
+
 void framebufferSizeCallback(GLFWwindow* window, int width, int height) {
     g_state.windowResized = true;
     g_state.newWidth = width;
     g_state.newHeight = height;
+    
+    std::ostringstream oss;
+    oss << "Window resized to: " << width << "x" << height;
+    printInfo(oss.str());
 }
 
-/**
- * @brief 鼠标按钮回调
- * @param window GLFW 窗口
- * @param button 按钮编号
- * @param action 动作（按下/释放）
- * @param mods 修饰键
- */
 void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods) {
     if (button == GLFW_MOUSE_BUTTON_LEFT) {
         if (action == GLFW_PRESS) {
             g_state.mouseLeftPressed = true;
-            // 获取鼠标位置
             glfwGetCursorPos(window, &g_state.mouseX, &g_state.mouseY);
-            
-            // 触发烟花
             launchFireworkAtMouse();
         } else if (action == GLFW_RELEASE) {
             g_state.mouseLeftPressed = false;
@@ -158,58 +232,47 @@ void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods) {
     }
 }
 
-/**
- * @brief 光标位置回调
- * @param window GLFW 窗口
- * @param xpos X 坐标
- * @param ypos Y 坐标
- */
 void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
     g_state.mouseX = xpos;
     g_state.mouseY = ypos;
 }
 
-/**
- * @brief 键盘回调
- * @param window GLFW 窗口
- * @param key 按键编号
- * @param scancode 扫描码
- * @param action 动作
- * @param mods 修饰键
- */
 void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods) {
     if (action == GLFW_PRESS) {
         switch (key) {
             case GLFW_KEY_ESCAPE:
+                printInfo("Escape key pressed - exiting...");
                 glfwSetWindowShouldClose(window, GLFW_TRUE);
                 break;
             case GLFW_KEY_SPACE:
-                // 空格键手动发射一个随机烟花
+                printInfo("Space key pressed - launching random firework");
                 launchRandomFirework();
                 break;
-            case GLFW_KEY_A:
-                // 切换自动发射
+            case GLFW_KEY_A: {
                 g_config.enableAutoLaunch = !g_config.enableAutoLaunch;
-                std::cout << "自动发射: " << (g_config.enableAutoLaunch ? "开启" : "关闭") << std::endl;
+                std::ostringstream oss;
+                oss << "Auto-launch: " << (g_config.enableAutoLaunch ? "ENABLED" : "DISABLED");
+                printInfo(oss.str());
                 break;
-            case GLFW_KEY_F:
-                // 切换 FPS 显示
-                g_config.showFPS = !g_config.showFPS;
-                break;
+            }
             case GLFW_KEY_1:
-                // 发射标准烟花
+                printInfo("Key 1 pressed - launching Standard firework");
                 launchFireworkOfType(FireworkType::Standard);
                 break;
             case GLFW_KEY_2:
+                printInfo("Key 2 pressed - launching Chrysanthemum firework");
                 launchFireworkOfType(FireworkType::Chrysanthemum);
                 break;
             case GLFW_KEY_3:
+                printInfo("Key 3 pressed - launching Peony firework");
                 launchFireworkOfType(FireworkType::Peony);
                 break;
             case GLFW_KEY_4:
+                printInfo("Key 4 pressed - launching Willow firework");
                 launchFireworkOfType(FireworkType::Willow);
                 break;
             case GLFW_KEY_5:
+                printInfo("Key 5 pressed - launching Ring firework");
                 launchFireworkOfType(FireworkType::Ring);
                 break;
         }
@@ -219,50 +282,142 @@ void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
 // ==================== 辅助函数 ====================
 
 /**
- * @brief 初始化 GLFW 和 OpenGL
+ * @brief 初始化 GLFW
  * @return 是否成功
  */
 bool initGLFW() {
+    printInfo("Initializing GLFW...");
+
+    // 设置错误回调
+    glfwSetErrorCallback(glfwErrorCallback);
+
     if (!glfwInit()) {
-        std::cerr << "错误：无法初始化 GLFW" << std::endl;
+        printError("GLFW", "Failed to initialize GLFW");
         return false;
     }
 
-    // 配置 GLFW
+    printInfo("GLFW initialized successfully");
+
+    // 配置 GLFW 窗口属性
+    printInfo("Configuring GLFW window hints...");
+    
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
 #ifdef __APPLE__
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
+    printInfo("Apple Silicon compatibility enabled");
+#endif
+
+#ifdef DEBUG
+    // 调试模式：请求调试上下文
+    glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT, GL_TRUE);
+    printInfo("Debug context requested");
 #endif
 
     // 创建窗口
+    printInfo("Creating GLFW window...");
+
     if (g_config.fullscreen) {
         GLFWmonitor* monitor = glfwGetPrimaryMonitor();
-        const GLFWvidmode* mode = glfwGetVideoMode(monitor);
-        g_config.windowWidth = mode->width;
-        g_config.windowHeight = mode->height;
-        g_window = glfwCreateWindow(g_config.windowWidth, g_config.windowHeight, 
-                                     g_config.windowTitle, monitor, nullptr);
+        if (!monitor) {
+            printWarning("Could not get primary monitor - falling back to windowed mode");
+        } else {
+            const GLFWvidmode* mode = glfwGetVideoMode(monitor);
+            g_config.windowWidth = mode->width;
+            g_config.windowHeight = mode->height;
+            g_window = glfwCreateWindow(g_config.windowWidth, g_config.windowHeight, 
+                                         g_config.windowTitle, monitor, nullptr);
+        }
     } else {
         g_window = glfwCreateWindow(g_config.windowWidth, g_config.windowHeight, 
                                      g_config.windowTitle, nullptr, nullptr);
     }
 
     if (!g_window) {
-        std::cerr << "错误：无法创建 GLFW 窗口" << std::endl;
+        printError("GLFW", "Failed to create GLFW window");
+        printError("GLFW", "Possible causes:");
+        printError("GLFW", "  1. OpenGL 3.3 not supported by your GPU");
+        printError("GLFW", "  2. Outdated graphics drivers");
+        printError("GLFW", "  3. No GPU available (running in virtual machine?)");
         glfwTerminate();
         return false;
     }
 
+    std::ostringstream oss;
+    oss << "Window created: " << g_config.windowWidth << "x" << g_config.windowHeight;
+    printInfo(oss.str());
+
+    // 使上下文当前
+    printInfo("Making OpenGL context current...");
     glfwMakeContextCurrent(g_window);
 
     // 加载 GLAD
+    printInfo("Loading GLAD OpenGL function pointers...");
     if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
-        std::cerr << "错误：无法初始化 GLAD" << std::endl;
+        printError("GLAD", "Failed to initialize GLAD");
+        printError("GLAD", "Could not load OpenGL function pointers");
+        glfwDestroyWindow(g_window);
+        glfwTerminate();
         return false;
     }
+    printInfo("GLAD loaded successfully");
+
+    // 检查 OpenGL 版本
+    printInfo("Checking OpenGL version...");
+    const GLubyte* version = glGetString(GL_VERSION);
+    const GLubyte* renderer = glGetString(GL_RENDERER);
+    const GLubyte* vendor = glGetString(GL_VENDOR);
+    const GLubyte* glslVersion = glGetString(GL_SHADING_LANGUAGE_VERSION);
+
+    if (version) {
+        std::ostringstream voss;
+        voss << "OpenGL Version: " << version;
+        printInfo(voss.str());
+    }
+    if (renderer) {
+        std::ostringstream ross;
+        ross << "OpenGL Renderer: " << renderer;
+        printInfo(ross.str());
+    }
+    if (vendor) {
+        std::ostringstream voss;
+        voss << "OpenGL Vendor: " << vendor;
+        printInfo(voss.str());
+    }
+    if (glslVersion) {
+        std::ostringstream gloss;
+        gloss << "GLSL Version: " << glslVersion;
+        printInfo(gloss.str());
+    }
+
+    // 检查 OpenGL 3.3 支持
+    int majorVersion, minorVersion;
+    glGetIntegerv(GL_MAJOR_VERSION, &majorVersion);
+    glGetIntegerv(GL_MINOR_VERSION, &minorVersion);
+    
+    if (majorVersion < 3 || (majorVersion == 3 && minorVersion < 3)) {
+        std::ostringstream evoss;
+        evoss << "OpenGL 3.3 required, but only " << majorVersion << "." << minorVersion << " available";
+        printError("OpenGL", evoss.str());
+        return false;
+    }
+
+#ifdef DEBUG
+    // 启用 OpenGL 调试输出（如果可用）
+    GLint flags;
+    glGetIntegerv(GL_CONTEXT_FLAGS, &flags);
+    if (flags & GL_CONTEXT_FLAG_DEBUG_BIT) {
+        printInfo("Enabling OpenGL debug output...");
+        glEnable(GL_DEBUG_OUTPUT);
+        glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
+        glDebugMessageCallback(glDebugCallback, nullptr);
+        glDebugMessageControl(GL_DONT_CARE, GL_DONT_CARE, GL_DONT_CARE, 0, nullptr, GL_TRUE);
+    } else {
+        printWarning("Debug context not available - skipping debug output");
+    }
+#endif
 
     // 设置回调
     glfwSetFramebufferSizeCallback(g_window, framebufferSizeCallback);
@@ -273,15 +428,16 @@ bool initGLFW() {
     // 垂直同步
     if (g_config.vsync) {
         glfwSwapInterval(1);
+        printInfo("VSync: ENABLED");
     } else {
         glfwSwapInterval(0);
+        printInfo("VSync: DISABLED");
     }
 
-    // 输出 OpenGL 信息
-    std::cout << "OpenGL 版本: " << glGetString(GL_VERSION) << std::endl;
-    std::cout << "渲染器: " << glGetString(GL_RENDERER) << std::endl;
-    std::cout << "窗口大小: " << g_config.windowWidth << "x" << g_config.windowHeight << std::endl;
+    // 设置初始视口
+    glViewport(0, 0, g_config.windowWidth, g_config.windowHeight);
 
+    printInfo("GLFW initialization complete!");
     return true;
 }
 
@@ -290,154 +446,179 @@ bool initGLFW() {
  * @return 是否成功
  */
 bool initSystems() {
+    printInfo("Initializing particle systems...");
+
     // 创建粒子池
-    g_particlePool = new ParticlePool(g_config.maxParticles);
+    std::ostringstream poss;
+    poss << "Creating particle pool with " << g_config.maxParticles << " particles...";
+    printInfo(poss.str());
+    
+    g_particlePool = new (std::nothrow) ParticlePool(g_config.maxParticles);
     if (!g_particlePool) {
-        std::cerr << "错误：无法创建粒子池" << std::endl;
+        printError("Memory", "Failed to allocate particle pool");
         return false;
     }
+    printInfo("Particle pool created successfully");
 
     // 创建烟花管理器
-    g_fireworkManager = new FireworkManager(g_config.maxRockets);
+    std::ostringstream foss;
+    foss << "Creating firework manager with " << g_config.maxRockets << " max rockets...";
+    printInfo(foss.str());
+    
+    g_fireworkManager = new (std::nothrow) FireworkManager(g_config.maxRockets);
     if (!g_fireworkManager) {
-        std::cerr << "错误：无法创建烟花管理器" << std::endl;
+        printError("Memory", "Failed to allocate firework manager");
+        delete g_particlePool;
+        g_particlePool = nullptr;
         return false;
     }
+    printInfo("Firework manager created successfully");
 
     // 创建渲染器
-    g_renderer = new Renderer();
+    printInfo("Creating renderer...");
+    g_renderer = new (std::nothrow) Renderer();
     if (!g_renderer) {
-        std::cerr << "错误：无法创建渲染器" << std::endl;
+        printError("Memory", "Failed to allocate renderer");
+        delete g_fireworkManager;
+        delete g_particlePool;
+        g_fireworkManager = nullptr;
+        g_particlePool = nullptr;
         return false;
     }
 
+    // 初始化渲染器
+    printInfo("Initializing renderer...");
     if (!g_renderer->init(g_config.windowWidth, g_config.windowHeight)) {
-        std::cerr << "错误：无法初始化渲染器" << std::endl;
+        printError("Renderer", "Failed to initialize renderer");
+        printError("Renderer", "Possible causes:");
+        printError("Renderer", "  1. Shader compilation failed");
+        printError("Renderer", "  2. VAO/VBO creation failed");
+        delete g_renderer;
+        delete g_fireworkManager;
+        delete g_particlePool;
+        g_renderer = nullptr;
+        g_fireworkManager = nullptr;
+        g_particlePool = nullptr;
         return false;
     }
+    printInfo("Renderer initialized successfully");
 
+    printInfo("All systems initialized!");
     return true;
 }
 
 /**
- * @brief 清理资源
+ * @brief 清理所有资源
  */
 void cleanup() {
+    printInfo("Cleaning up resources...");
+
     if (g_renderer) {
+        printInfo("Cleaning up renderer...");
         g_renderer->cleanup();
         delete g_renderer;
         g_renderer = nullptr;
+        printInfo("Renderer cleaned up");
     }
+    
     if (g_fireworkManager) {
+        printInfo("Cleaning up firework manager...");
         delete g_fireworkManager;
         g_fireworkManager = nullptr;
+        printInfo("Firework manager cleaned up");
     }
+    
     if (g_particlePool) {
+        printInfo("Cleaning up particle pool...");
         delete g_particlePool;
         g_particlePool = nullptr;
+        printInfo("Particle pool cleaned up");
     }
+    
     if (g_window) {
+        printInfo("Destroying GLFW window...");
         glfwDestroyWindow(g_window);
         g_window = nullptr;
+        printInfo("Window destroyed");
     }
+    
+    printInfo("Terminating GLFW...");
     glfwTerminate();
+    
+    printInfo("Cleanup complete!");
 }
 
-/**
- * @brief 将屏幕坐标转换为世界坐标
- * @param screenX 屏幕 X 坐标
- * @param screenY 屏幕 Y 坐标
- * @return 世界坐标（在近裁剪面上）
- */
 Vector3 screenToWorld(double screenX, double screenY) {
-    // 标准化设备坐标
-    float ndcX = (2.0f * screenX) / g_config.windowWidth - 1.0f;
-    float ndcY = 1.0f - (2.0f * screenY) / g_config.windowHeight;
+    float ndcX = (2.0f * static_cast<float>(screenX)) / g_config.windowWidth - 1.0f;
+    float ndcY = 1.0f - (2.0f * static_cast<float>(screenY)) / g_config.windowHeight;
 
-    // 对于烟花，我们在一个虚拟的 3D 空间中
-    // 简单的映射：屏幕中心对应世界原点，X/Y 范围 [-8, 8]
     float worldX = ndcX * 8.0f;
-    float worldY = ndcY * 6.0f + 2.0f;  // 稍微偏上
-    float worldZ = g_random.range(-5.0f, 5.0f);  // 随机深度
+    float worldY = ndcY * 6.0f + 2.0f;
+    float worldZ = g_random.range(-4.0f, 4.0f);
 
     return Vector3(worldX, worldY, worldZ);
 }
 
-/**
- * @brief 在鼠标位置发射烟花
- */
 void launchFireworkAtMouse() {
     if (!g_fireworkManager) return;
 
     Vector3 targetPos = screenToWorld(g_state.mouseX, g_state.mouseY);
     
-    // 发射位置从屏幕下方随机位置
+    std::ostringstream oss;
+    oss << "Launching firework at screen position (" << g_state.mouseX << ", " << g_state.mouseY << ")";
+    printInfo(oss.str());
+    
     Vector3 launchPos(
-        g_random.range(-6.0f, 6.0f),
-        -8.0f,
-        g_random.range(-3.0f, 3.0f)
+        g_random.range(-5.0f, 5.0f),
+        -7.0f,
+        g_random.range(-2.0f, 2.0f)
     );
 
     g_fireworkManager->createRandomFirework(launchPos, targetPos);
 }
 
-/**
- * @brief 发射随机烟花
- */
 void launchRandomFirework() {
     if (!g_fireworkManager) return;
 
-    // 随机目标位置
     Vector3 targetPos(
-        g_random.range(-6.0f, 6.0f),
-        g_random.range(2.0f, 8.0f),
-        g_random.range(-5.0f, 5.0f)
+        g_random.range(-5.0f, 5.0f),
+        g_random.range(2.0f, 7.0f),
+        g_random.range(-4.0f, 4.0f)
     );
 
-    // 随机发射位置
     Vector3 launchPos(
-        g_random.range(-6.0f, 6.0f),
-        -8.0f,
-        g_random.range(-3.0f, 3.0f)
+        g_random.range(-5.0f, 5.0f),
+        -7.0f,
+        g_random.range(-2.0f, 2.0f)
     );
 
     g_fireworkManager->createRandomFirework(launchPos, targetPos);
 }
 
-/**
- * @brief 发射指定类型的烟花
- * @param type 烟花类型
- */
 void launchFireworkOfType(FireworkType type) {
     if (!g_fireworkManager) return;
 
     FireworkConfig config;
     config.type = type;
     
-    // 随机目标位置
     config.targetPosition = Vector3(
-        g_random.range(-4.0f, 4.0f),
-        g_random.range(3.0f, 7.0f),
-        g_random.range(-3.0f, 3.0f)
-    );
-
-    // 发射位置
-    config.launchPosition = Vector3(
-        g_random.range(-4.0f, 4.0f),
-        -8.0f,
+        g_random.range(-3.0f, 3.0f),
+        g_random.range(3.0f, 6.0f),
         g_random.range(-2.0f, 2.0f)
     );
 
-    // 随机颜色
+    config.launchPosition = Vector3(
+        g_random.range(-3.0f, 3.0f),
+        -7.0f,
+        g_random.range(-1.0f, 1.0f)
+    );
+
     config.primaryColor = g_random.fireworkColor();
     config.secondaryColor = g_random.fireworkColor();
 
     g_fireworkManager->createFirework(config);
 }
 
-/**
- * @brief 更新自动发射逻辑
- */
 void updateAutoLaunch() {
     if (!g_config.enableAutoLaunch) return;
 
@@ -447,9 +628,9 @@ void updateAutoLaunch() {
         launchRandomFirework();
         
         // 偶尔发射多个
-        if (g_random.nextFloat() < 0.3f) {
+        if (g_random.nextFloat() < 0.25f) {
             launchRandomFirework();
-            if (g_random.nextFloat() < 0.5f) {
+            if (g_random.nextFloat() < 0.4f) {
                 launchRandomFirework();
             }
         }
@@ -462,9 +643,6 @@ void updateAutoLaunch() {
     }
 }
 
-/**
- * @brief 更新 FPS 计数
- */
 void updateFPS() {
     g_state.frameCount++;
     g_state.fpsTimer += g_state.deltaTime;
@@ -474,35 +652,28 @@ void updateFPS() {
         g_state.frameCount = 0;
         g_state.fpsTimer = 0.0f;
 
-        if (g_config.showFPS) {
-            std::string title = std::string(g_config.windowTitle) + 
-                               " | FPS: " + std::to_string(static_cast<int>(g_state.currentFPS)) +
-                               " | 粒子: " + std::to_string(g_particlePool->getActiveCount());
-            glfwSetWindowTitle(g_window, title.c_str());
+        if (g_config.showFPS && g_window) {
+            std::ostringstream oss;
+            oss << g_config.windowTitle << " | FPS: " << static_cast<int>(g_state.currentFPS);
+            if (g_particlePool) {
+                oss << " | Particles: " << g_particlePool->getActiveCount();
+            }
+            glfwSetWindowTitle(g_window, oss.str().c_str());
         }
     }
 }
 
-/**
- * @brief 计算视图矩阵
- * @return 视图矩阵
- */
 Matrix4 calculateViewMatrix() {
-    // 简单的相机：固定位置，看向原点
-    Vector3 eye(0.0f, 2.0f, g_config.cameraDistance);
+    Vector3 eye(0.0f, 1.0f, g_config.cameraDistance);
     Vector3 target(0.0f, 0.0f, 0.0f);
     Vector3 up(0.0f, 1.0f, 0.0f);
 
     return Matrix4::lookAt(eye, target, up);
 }
 
-/**
- * @brief 计算投影矩阵
- * @return 投影矩阵
- */
 Matrix4 calculateProjectionMatrix() {
     float aspect = static_cast<float>(g_config.windowWidth) / g_config.windowHeight;
-    float fovRad = g_config.cameraFOV * 3.14159f / 180.0f;
+    float fovRad = g_config.cameraFOV * 3.1415926535f / 180.0f;
 
     return Matrix4::perspective(fovRad, aspect, g_config.nearPlane, g_config.farPlane);
 }
@@ -510,95 +681,147 @@ Matrix4 calculateProjectionMatrix() {
 // ==================== 主程序 ====================
 
 int main(int argc, char* argv[]) {
+    // 设置控制台编码（必须首先执行）
+    if (!setupConsoleEncoding()) {
+        // 即使失败也要继续，只是可能有乱码
+        std::cerr << "[WARNING] Failed to set console encoding" << std::endl;
+    }
+
+    // 打印欢迎信息
+    std::cout << std::endl;
     std::cout << "========================================" << std::endl;
-    std::cout << "  FireworkGL - 3D 烟花粒子特效模拟器" << std::endl;
+    std::cout << "  FireworkGL - 3D Firework Simulator" << std::endl;
     std::cout << "========================================" << std::endl;
     std::cout << std::endl;
-    std::cout << "控制说明：" << std::endl;
-    std::cout << "  - 鼠标左键点击：在点击位置发射烟花" << std::endl;
-    std::cout << "  - 空格键：发射随机烟花" << std::endl;
-    std::cout << "  - A 键：切换自动发射" << std::endl;
-    std::cout << "  - 1-5 键：发射不同类型烟花" << std::endl;
-    std::cout << "  - ESC 键：退出程序" << std::endl;
+    std::cout << "Controls:" << std::endl;
+    std::cout << "  - Left Click: Launch firework at cursor" << std::endl;
+    std::cout << "  - Space: Launch random firework" << std::endl;
+    std::cout << "  - A: Toggle auto-launch" << std::endl;
+    std::cout << "  - 1-5: Launch specific firework types" << std::endl;
+    std::cout << "  - ESC: Exit program" << std::endl;
     std::cout << std::endl;
 
     // 初始化 GLFW
     if (!initGLFW()) {
-        cleanup();
+        printError("Initialization", "GLFW initialization failed");
+        std::cout << "Press Enter to exit...";
+        std::cin.ignore();
         return -1;
     }
 
     // 初始化粒子系统和渲染器
     if (!initSystems()) {
+        printError("Initialization", "Systems initialization failed");
         cleanup();
+        std::cout << "Press Enter to exit...";
+        std::cin.ignore();
         return -1;
     }
 
     // 初始化时间
     g_state.lastFrameTime = static_cast<float>(glfwGetTime());
 
+    printInfo("Starting main loop...");
+    std::cout << std::endl;
+
     // 主循环
-    while (!glfwWindowShouldClose(g_window)) {
-        // 计算帧时间
-        float currentTime = static_cast<float>(glfwGetTime());
-        g_state.deltaTime = currentTime - g_state.lastFrameTime;
-        g_state.lastFrameTime = currentTime;
-        g_state.totalTime += g_state.deltaTime;
+    try {
+        while (!glfwWindowShouldClose(g_window)) {
+            // 计算帧时间
+            float currentTime = static_cast<float>(glfwGetTime());
+            g_state.deltaTime = currentTime - g_state.lastFrameTime;
+            g_state.lastFrameTime = currentTime;
+            g_state.totalTime += g_state.deltaTime;
 
-        // 限制最大帧时间（防止调试暂停时的异常）
-        if (g_state.deltaTime > 0.1f) {
-            g_state.deltaTime = 0.1f;
+            // 限制最大帧时间（防止调试暂停时的异常）
+            if (g_state.deltaTime > 0.1f) {
+                g_state.deltaTime = 0.1f;
+            }
+
+            // 处理窗口大小变化
+            if (g_state.windowResized) {
+                g_config.windowWidth = g_state.newWidth;
+                g_config.windowHeight = g_state.newHeight;
+                if (g_renderer) {
+                    g_renderer->setViewport(g_config.windowWidth, g_config.windowHeight);
+                }
+                g_state.windowResized = false;
+            }
+
+            // 更新自动发射
+            updateAutoLaunch();
+
+            // 更新烟花管理器
+            if (g_fireworkManager && g_particlePool) {
+                g_fireworkManager->update(g_state.deltaTime, *g_particlePool);
+            }
+
+            // 更新粒子系统
+            if (g_particlePool) {
+                g_particlePool->update(g_state.deltaTime);
+            }
+
+            // 更新 FPS
+            updateFPS();
+
+            // 计算相机矩阵
+            Matrix4 viewMatrix = calculateViewMatrix();
+            Matrix4 projMatrix = calculateProjectionMatrix();
+
+            // 渲染
+            if (g_renderer) {
+                g_renderer->clear(Color(0.03f, 0.03f, 0.08f, 1.0f));
+
+                std::vector<Particle*> activeParticles;
+                if (g_particlePool) {
+                    activeParticles = g_particlePool->getActiveParticles();
+                }
+
+                // 先渲染尾迹
+                g_renderer->renderTrails(activeParticles, viewMatrix, projMatrix);
+
+                // 再渲染粒子
+                g_renderer->renderParticles(activeParticles, viewMatrix, projMatrix);
+
+                // 渲染火箭
+                if (g_fireworkManager) {
+                    const std::vector<FireworkRocket>& rockets = g_fireworkManager->getRockets();
+                    g_renderer->renderRockets(rockets, viewMatrix, projMatrix);
+                }
+            }
+
+            // 检查 OpenGL 错误
+#ifdef DEBUG
+            GLenum glError = glGetError();
+            if (glError != GL_NO_ERROR) {
+                std::ostringstream oss;
+                oss << "OpenGL error: 0x" << std::hex << glError;
+                printError("OpenGL", oss.str());
+            }
+#endif
+
+            // 交换缓冲区
+            glfwSwapBuffers(g_window);
+
+            // 处理事件
+            glfwPollEvents();
         }
-
-        // 处理窗口大小变化
-        if (g_state.windowResized) {
-            g_config.windowWidth = g_state.newWidth;
-            g_config.windowHeight = g_state.newHeight;
-            g_renderer->setViewport(g_config.windowWidth, g_config.windowHeight);
-            g_state.windowResized = false;
-        }
-
-        // 更新自动发射
-        updateAutoLaunch();
-
-        // 更新烟花管理器
-        g_fireworkManager->update(g_state.deltaTime, *g_particlePool);
-
-        // 更新粒子系统
-        g_particlePool->update(g_state.deltaTime);
-
-        // 更新 FPS
-        updateFPS();
-
-        // 计算相机矩阵
-        Matrix4 viewMatrix = calculateViewMatrix();
-        Matrix4 projMatrix = calculateProjectionMatrix();
-
-        // 渲染
-        g_renderer->clear(Color(0.02f, 0.02f, 0.05f, 1.0f));
-
-        // 获取活跃粒子
-        std::vector<Particle*> activeParticles = g_particlePool->getActiveParticles();
-
-        // 先渲染尾迹（在粒子后面）
-        g_renderer->renderTrails(activeParticles, viewMatrix, projMatrix);
-
-        // 再渲染粒子
-        g_renderer->renderParticles(activeParticles, viewMatrix, projMatrix);
-
-        // 渲染火箭
-        const std::vector<FireworkRocket>& rockets = g_fireworkManager->getRockets();
-        g_renderer->renderRockets(rockets, viewMatrix, projMatrix);
-
-        // 交换缓冲区
-        glfwSwapBuffers(g_window);
-
-        // 处理事件
-        glfwPollEvents();
+    } catch (const std::exception& e) {
+        std::ostringstream oss;
+        oss << "Exception caught in main loop: " << e.what();
+        printError("Exception", oss.str());
+        cleanup();
+        return -1;
+    } catch (...) {
+        printError("Exception", "Unknown exception caught in main loop");
+        cleanup();
+        return -1;
     }
 
     std::cout << std::endl;
-    std::cout << "程序退出，运行时间: " << g_state.totalTime << " 秒" << std::endl;
+    std::ostringstream toss;
+    toss << "Program exiting. Total runtime: " << g_state.totalTime << " seconds";
+    printInfo(toss.str());
 
     // 清理
     cleanup();
