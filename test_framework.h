@@ -32,13 +32,22 @@
         } \
     } while(0)
 
+#define TOKENPASTE_HELPER(a, b) a##b
+#define TOKENPASTE(a, b) TOKENPASTE_HELPER(a, b)
+
+#define TEST_CATEGORY_IMPL(name, line) \
+    TestCategory TOKENPASTE(_test_category_, line)(#name);
+
 #define TEST_CATEGORY(name) \
-    TestCategory _test_category_##name(#name)
+    TEST_CATEGORY_IMPL(name, __LINE__)
+
+#define TEST_IMPL(name, line) \
+    static bool TOKENPASTE(_test_func_, line)(); \
+    static TestRegistrar TOKENPASTE(_test_reg_, line)(#name, TOKENPASTE(_test_func_, line)); \
+    static bool TOKENPASTE(_test_func_, line)()
 
 #define TEST(name) \
-    static bool _test_##name(); \
-    static TestRegistrar _registrar_##name(#name, _test_##name); \
-    static bool _test_##name()
+    TEST_IMPL(name, __LINE__)
 
 class TestFramework {
 public:
