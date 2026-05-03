@@ -3,12 +3,32 @@
 
 #include <string>
 #include <vector>
+#include <iostream>
+#include <sstream>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include "Math.h"
 #include "Particle.h"
 
 class FireworkRocket;
+
+// ==================== 错误日志辅助函数 ====================
+
+inline void printShaderError(const std::string& stage, const std::string& message) {
+    std::cerr << "[ERROR] [SHADER] [" << stage << "] " << message << std::endl;
+}
+
+inline void printShaderInfo(const std::string& stage, const std::string& message) {
+    std::cout << "[INFO] [SHADER] [" << stage << "] " << message << std::endl;
+}
+
+inline void printRendererError(const std::string& message) {
+    std::cerr << "[ERROR] [RENDERER] " << message << std::endl;
+}
+
+inline void printRendererInfo(const std::string& message) {
+    std::cout << "[INFO] [RENDERER] " << message << std::endl;
+}
 
 /**
  * @brief 着色器类
@@ -29,7 +49,16 @@ public:
     ~Shader() {
         if (m_program != 0) {
             glDeleteProgram(m_program);
+            m_program = 0;
         }
+    }
+
+    /**
+     * @brief 获取最后一次错误信息
+     * @return 错误信息字符串
+     */
+    const std::string& getLastError() const {
+        return m_lastError;
     }
 
     /**
@@ -39,18 +68,42 @@ public:
      * @return 是否成功
      */
     bool createFromString(const std::string& vertexSource, const std::string& fragmentSource) {
+        m_lastError.clear();
+
+        printShaderInfo("COMPILE", "Compiling vertex shader...");
+        
         GLuint vertexShader = compileShader(GL_VERTEX_SHADER, vertexSource);
         if (vertexShader == 0) {
+            printShaderError("COMPILE", "Failed to compile vertex shader");
+            printShaderError("COMPILE", m_lastError);
             return false;
         }
 
+        printShaderInfo("COMPILE", "Vertex shader compiled successfully");
+        printShaderInfo("COMPILE", "Compiling fragment shader...");
+
         GLuint fragmentShader = compileShader(GL_FRAGMENT_SHADER, fragmentSource);
         if (fragmentShader == 0) {
+            printShaderError("COMPILE", "Failed to compile fragment shader");
+            printShaderError("COMPILE", m_lastError);
             glDeleteShader(vertexShader);
             return false;
         }
 
+        printShaderInfo("COMPILE", "Fragment shader compiled successfully");
+
+        // 创建程序并链接
+        printShaderInfo("LINK", "Linking shader program...");
+
         m_program = glCreateProgram();
+        if (m_program == 0) {
+            m_lastError = "glCreateProgram() returned 0";
+            printShaderError("LINK", m_lastError);
+            glDeleteShader(vertexShader);
+            glDeleteShader(fragmentShader);
+            return false;
+        }
+
         glAttachShader(m_program, vertexShader);
         glAttachShader(m_program, fragmentShader);
         glLinkProgram(m_program);
@@ -59,8 +112,15 @@ public:
         GLint success;
         glGetProgramiv(m_program, GL_LINK_STATUS, &success);
         if (!success) {
-            GLchar infoLog[512];
-            glGetProgramInfoLog(m_program, 512, nullptr, infoLog);
+            GLint logLength;
+            glGetProgramiv(m_program, GL_INFO_LOG_LENGTH, &logLength);
+            
+            std::vector<char> infoLog(logLength);
+            glGetProgramInfoLog(m_program, logLength, nullptr, infoLog.data());
+            
+            m_lastError = std::string("Link failed: ") + infoLog.data();
+            printShaderError("LINK", m_lastError);
+            
             glDeleteShader(vertexShader);
             glDeleteShader(fragmentShader);
             glDeleteProgram(m_program);
@@ -68,8 +128,30 @@ public:
             return false;
         }
 
+        printShaderInfo("LINK", "Shader program linked successfully");
+
+        // 删除着色器对象（它们已经链接到程序中了）
         glDeleteShader(vertexShader);
         glDeleteShader(fragmentShader);
+
+        // 验证程序（可选，但有助于调试）
+        printShaderInfo("VALIDATE", "Validating shader program...");
+        glValidateProgram(m_program);
+        
+        glGetProgramiv(m_program, GL_VALIDATE_STATUS, &success);
+        if (!success) {
+            GLint logLength;
+            glGetProgramiv(m_program, GL_INFO_LOG_LENGTH, &logLength);
+            
+            if (logLength > 0) {
+                std::vector<char> infoLog(logLength);
+                glGetProgramInfoLog(m_program, logLength, nullptr, infoLog.data());
+                std::cerr << "[WARNING] [SHADER] [VALIDATE] " << infoLog.data() << std::endl;
+            }
+        } else {
+            printShaderInfo("VALIDATE", "Shader program validation passed");
+        }
+
         return true;
     }
 
@@ -77,7 +159,9 @@ public:
      * @brief 使用着色器程序
      */
     void use() const {
-        glUseProgram(m_program);
+        if (m_program != 0) {
+            glUseProgram(m_program);
+        }
     }
 
     /**
@@ -86,7 +170,18 @@ public:
      * @return 位置
      */
     GLint getUniformLocation(const char* name) const {
-        return glGetUniformLocation(m_program, name);
+        if (m_program == 0) {
+            return -1;
+        }
+        
+        GLint loc = glGetUniformLocation(m_program, name);
+        
+        // 调试：记录找不到的 uniform（但不要每次都警告，因为有些可能是可选的）
+        // if (loc == -1) {
+        //     std::cerr << "[WARNING] [SHADER] Uniform '" << name << "' not found" << std::endl;
+        // }
+        
+        return loc;
     }
 
     /**
@@ -170,6 +265,11 @@ private:
      */
     GLuint compileShader(GLenum type, const std::string& source) {
         GLuint shader = glCreateShader(type);
+        if (shader == 0) {
+            m_lastError = "glCreateShader() returned 0";
+            return 0;
+        }
+
         const char* src = source.c_str();
         glShaderSource(shader, 1, &src, nullptr);
         glCompileShader(shader);
@@ -177,6 +277,14 @@ private:
         GLint success;
         glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
         if (!success) {
+            GLint logLength;
+            glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &logLength);
+            
+            std::vector<char> infoLog(logLength);
+            glGetShaderInfoLog(shader, logLength, nullptr, infoLog.data());
+            
+            m_lastError = std::string("Compile failed: ") + infoLog.data();
+            
             glDeleteShader(shader);
             return 0;
         }
@@ -184,7 +292,8 @@ private:
         return shader;
     }
 
-    GLuint m_program;  // 着色器程序 ID
+    GLuint m_program;        // 着色器程序 ID
+    std::string m_lastError; // 最后一次错误信息
 };
 
 /**
@@ -220,24 +329,55 @@ struct TrailSegmentData {
  * - VAO/VBO：高效顶点数据管理
  * - 混合模式：实现发光和透明效果
  * - 点精灵：用点渲染圆形粒子
- * 
- * 性能优化策略：
- * 1. 实例化渲染：减少绘制调用次数
- * 2. 数据批处理：一次性上传所有实例数据
- * 3. 状态缓存：避免重复的 OpenGL 状态切换
- * 4. 深度测试禁用：粒子不需要精确的深度排序
  */
 class Renderer {
 public:
     Renderer()
         : m_particleVAO(0), m_particleVBO(0), m_particleInstanceVBO(0)
         , m_trailVAO(0), m_trailVBO(0)
+        , m_trailBufferSize(0)
         , m_maxInstances(20000)
         , m_screenWidth(800), m_screenHeight(600)
+        , m_initialized(false)
     {}
 
     ~Renderer() {
         cleanup();
+    }
+
+    /**
+     * @brief 获取最后一次错误信息
+     * @return 错误信息
+     */
+    const std::string& getLastError() const {
+        return m_lastError;
+    }
+
+    /**
+     * @brief 检查 OpenGL 错误
+     * @param context 错误上下文描述
+     * @return 是否有错误
+     */
+    bool checkGLError(const std::string& context) {
+        GLenum err = glGetError();
+        if (err != GL_NO_ERROR) {
+            std::ostringstream oss;
+            oss << "OpenGL error at " << context << ": ";
+            
+            switch (err) {
+                case GL_INVALID_ENUM: oss << "GL_INVALID_ENUM"; break;
+                case GL_INVALID_VALUE: oss << "GL_INVALID_VALUE"; break;
+                case GL_INVALID_OPERATION: oss << "GL_INVALID_OPERATION"; break;
+                case GL_OUT_OF_MEMORY: oss << "GL_OUT_OF_MEMORY"; break;
+                case GL_INVALID_FRAMEBUFFER_OPERATION: oss << "GL_INVALID_FRAMEBUFFER_OPERATION"; break;
+                default: oss << "0x" << std::hex << err;
+            }
+            
+            m_lastError = oss.str();
+            printRendererError(m_lastError);
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -247,31 +387,86 @@ public:
      * @return 是否成功
      */
     bool init(int width, int height) {
+        m_lastError.clear();
+        m_initialized = false;
+
+        printRendererInfo("Initializing renderer...");
+
         m_screenWidth = width;
         m_screenHeight = height;
 
+        // 检查 OpenGL 上下文是否存在
+        if (!glfwGetCurrentContext()) {
+            m_lastError = "No OpenGL context is current";
+            printRendererError(m_lastError);
+            return false;
+        }
+
+        printRendererInfo("Setting up OpenGL state...");
+
         // 设置 OpenGL 状态
         glEnable(GL_BLEND);
+        if (checkGLError("glEnable(GL_BLEND)")) {
+            return false;
+        }
+
         glBlendFunc(GL_SRC_ALPHA, GL_ONE);  // 加法混合，实现发光效果
+        if (checkGLError("glBlendFunc")) {
+            return false;
+        }
+
         glEnable(GL_PROGRAM_POINT_SIZE);     // 允许在着色器中设置点大小
+        if (checkGLError("glEnable(GL_PROGRAM_POINT_SIZE)")) {
+            return false;
+        }
+
         glDisable(GL_DEPTH_TEST);            // 粒子不需要深度测试
-        glEnable(GL_TEXTURE_2D);
+        if (checkGLError("glDisable(GL_DEPTH_TEST)")) {
+            return false;
+        }
+
+        // 设置视口
+        glViewport(0, 0, width, height);
+        if (checkGLError("glViewport")) {
+            return false;
+        }
+
+        printRendererInfo("OpenGL state configured");
 
         // 创建着色器
+        printRendererInfo("Creating shaders...");
         if (!createShaders()) {
+            printRendererError("Failed to create shaders");
             return false;
         }
+
+        printRendererInfo("Shaders created successfully");
 
         // 创建粒子渲染的 VAO/VBO
+        printRendererInfo("Creating particle buffers...");
         if (!createParticleBuffers()) {
+            printRendererError("Failed to create particle buffers");
             return false;
         }
+
+        printRendererInfo("Particle buffers created successfully");
 
         // 创建尾迹渲染的 VAO/VBO
+        printRendererInfo("Creating trail buffers...");
         if (!createTrailBuffers()) {
+            printRendererError("Failed to create trail buffers");
             return false;
         }
 
+        printRendererInfo("Trail buffers created successfully");
+
+        // 检查最终状态
+        if (checkGLError("end of renderer init")) {
+            return false;
+        }
+
+        m_initialized = true;
+        printRendererInfo("Renderer initialization complete!");
         return true;
     }
 
@@ -281,6 +476,10 @@ public:
      * @param height 高度
      */
     void setViewport(int width, int height) {
+        // 安全检查
+        if (width <= 0) width = 1;
+        if (height <= 0) height = 1;
+        
         m_screenWidth = width;
         m_screenHeight = height;
         glViewport(0, 0, width, height);
@@ -304,14 +503,22 @@ public:
     void renderParticles(const std::vector<Particle*>& particles, 
                           const Matrix4& viewMatrix, 
                           const Matrix4& projMatrix) {
-        if (particles.empty()) return;
+        if (!m_initialized || !m_particleShader.isValid()) {
+            return;
+        }
+
+        if (particles.empty()) {
+            return;
+        }
 
         // 准备实例数据
         std::vector<ParticleInstanceData> instanceData;
         instanceData.reserve(particles.size());
 
         for (const Particle* particle : particles) {
-            if (!particle->isAlive) continue;
+            if (!particle || !particle->isAlive) {
+                continue;
+            }
 
             ParticleInstanceData data;
             data.position = particle->position;
@@ -321,7 +528,9 @@ public:
             instanceData.push_back(data);
         }
 
-        if (instanceData.empty()) return;
+        if (instanceData.empty()) {
+            return;
+        }
 
         // 使用粒子着色器
         m_particleShader.use();
@@ -335,12 +544,30 @@ public:
 
         // 更新实例数据
         glBindBuffer(GL_ARRAY_BUFFER, m_particleInstanceVBO);
-        glBufferSubData(GL_ARRAY_BUFFER, 0, 
-                        instanceData.size() * sizeof(ParticleInstanceData), 
-                        instanceData.data());
+        
+        // 检查数据大小是否超过缓冲区
+        GLsizeiptr dataSize = static_cast<GLsizeiptr>(instanceData.size() * sizeof(ParticleInstanceData));
+        
+        // 获取当前缓冲区大小
+        GLint bufferSize = 0;
+        glGetBufferParameteriv(GL_ARRAY_BUFFER, GL_BUFFER_SIZE, &bufferSize);
+        
+        if (dataSize > bufferSize) {
+            // 数据量超过缓冲区大小，需要重新分配
+            // 使用两倍大小来减少重新分配次数
+            GLsizeiptr newSize = dataSize * 2;
+            glBufferData(GL_ARRAY_BUFFER, newSize, instanceData.data(), GL_DYNAMIC_DRAW);
+        } else {
+            // 使用部分缓冲区
+            glBufferSubData(GL_ARRAY_BUFFER, 0, dataSize, instanceData.data());
+        }
+
+        checkGLError("before rendering particles");
 
         // 实例化绘制
         glDrawArraysInstanced(GL_POINTS, 0, 1, static_cast<GLsizei>(instanceData.size()));
+
+        checkGLError("after rendering particles");
 
         glBindVertexArray(0);
     }
@@ -354,12 +581,20 @@ public:
     void renderTrails(const std::vector<Particle*>& particles,
                        const Matrix4& viewMatrix,
                        const Matrix4& projMatrix) {
+        if (!m_initialized || !m_trailShader.isValid()) {
+            return;
+        }
+
         std::vector<TrailSegmentData> segments;
-        segments.reserve(particles.size() * 10);  // 预估
+        segments.reserve(particles.size() * 10);
 
         for (const Particle* particle : particles) {
-            if (!particle->isAlive || !particle->hasTrail) continue;
-            if (particle->trail.size() < 2) continue;
+            if (!particle || !particle->isAlive || !particle->hasTrail) {
+                continue;
+            }
+            if (particle->trail.size() < 2) {
+                continue;
+            }
 
             // 为尾迹创建线段
             for (size_t i = 0; i < particle->trail.size() - 1; ++i) {
@@ -381,7 +616,9 @@ public:
             }
         }
 
-        if (segments.empty()) return;
+        if (segments.empty()) {
+            return;
+        }
 
         // 使用尾迹着色器
         m_trailShader.use();
@@ -417,16 +654,23 @@ public:
 
         // 更新顶点数据
         glBindBuffer(GL_ARRAY_BUFFER, m_trailVBO);
+        
+        GLsizeiptr dataSize = static_cast<GLsizeiptr>(vertices.size() * sizeof(float));
+        
         // 如果数据量超过缓冲区大小，重新分配
-        if (vertices.size() * sizeof(float) > m_trailBufferSize) {
-            m_trailBufferSize = vertices.size() * sizeof(float) * 2;  // 预留空间
+        if (dataSize > m_trailBufferSize) {
+            m_trailBufferSize = dataSize * 2;  // 预留空间
             glBufferData(GL_ARRAY_BUFFER, m_trailBufferSize, vertices.data(), GL_DYNAMIC_DRAW);
         } else {
-            glBufferSubData(GL_ARRAY_BUFFER, 0, vertices.size() * sizeof(float), vertices.data());
+            glBufferSubData(GL_ARRAY_BUFFER, 0, dataSize, vertices.data());
         }
+
+        checkGLError("before rendering trails");
 
         // 绘制线段
         glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(segments.size() * 2));
+
+        checkGLError("after rendering trails");
 
         glBindVertexArray(0);
     }
@@ -440,14 +684,18 @@ public:
     void renderRockets(const std::vector<FireworkRocket>& rockets,
                         const Matrix4& viewMatrix,
                         const Matrix4& projMatrix) {
-        if (rockets.empty()) return;
+        if (!m_initialized || rockets.empty()) {
+            return;
+        }
 
         // 准备实例数据
         std::vector<ParticleInstanceData> instanceData;
         instanceData.reserve(rockets.size());
 
         for (const auto& rocket : rockets) {
-            if (rocket.getState() != FireworkRocket::State::Launched) continue;
+            if (rocket.getState() != FireworkRocket::State::Launched) {
+                continue;
+            }
 
             ParticleInstanceData data;
             data.position = rocket.getPosition();
@@ -457,7 +705,9 @@ public:
             instanceData.push_back(data);
         }
 
-        if (instanceData.empty()) return;
+        if (instanceData.empty()) {
+            return;
+        }
 
         // 复用粒子着色器
         m_particleShader.use();
@@ -468,10 +718,27 @@ public:
 
         glBindVertexArray(m_particleVAO);
         glBindBuffer(GL_ARRAY_BUFFER, m_particleInstanceVBO);
-        glBufferSubData(GL_ARRAY_BUFFER, 0, 
-                        instanceData.size() * sizeof(ParticleInstanceData), 
-                        instanceData.data());
+        
+        // 检查数据量是否超过缓冲区大小
+        GLsizeiptr dataSize = static_cast<GLsizeiptr>(instanceData.size() * sizeof(ParticleInstanceData));
+        
+        GLint bufferSize = 0;
+        glGetBufferParameteriv(GL_ARRAY_BUFFER, GL_BUFFER_SIZE, &bufferSize);
+        
+        if (dataSize > static_cast<GLsizeiptr>(bufferSize)) {
+            // 数据量超过缓冲区大小，需要重新分配
+            GLsizeiptr newSize = dataSize * 2;
+            glBufferData(GL_ARRAY_BUFFER, newSize, instanceData.data(), GL_DYNAMIC_DRAW);
+        } else {
+            glBufferSubData(GL_ARRAY_BUFFER, 0, dataSize, instanceData.data());
+        }
+        
+        checkGLError("before rendering rockets");
+        
         glDrawArraysInstanced(GL_POINTS, 0, 1, static_cast<GLsizei>(instanceData.size()));
+        
+        checkGLError("after rendering rockets");
+        
         glBindVertexArray(0);
     }
 
@@ -479,26 +746,36 @@ public:
      * @brief 清理资源
      */
     void cleanup() {
+        printRendererInfo("Cleaning up renderer resources...");
+
         if (m_particleVAO != 0) {
             glDeleteVertexArrays(1, &m_particleVAO);
             m_particleVAO = 0;
+            printRendererInfo("Particle VAO deleted");
         }
         if (m_particleVBO != 0) {
             glDeleteBuffers(1, &m_particleVBO);
             m_particleVBO = 0;
+            printRendererInfo("Particle VBO deleted");
         }
         if (m_particleInstanceVBO != 0) {
             glDeleteBuffers(1, &m_particleInstanceVBO);
             m_particleInstanceVBO = 0;
+            printRendererInfo("Particle instance VBO deleted");
         }
         if (m_trailVAO != 0) {
             glDeleteVertexArrays(1, &m_trailVAO);
             m_trailVAO = 0;
+            printRendererInfo("Trail VAO deleted");
         }
         if (m_trailVBO != 0) {
             glDeleteBuffers(1, &m_trailVBO);
             m_trailVBO = 0;
+            printRendererInfo("Trail VBO deleted");
         }
+
+        m_initialized = false;
+        printRendererInfo("Renderer cleanup complete");
     }
 
 private:
@@ -524,7 +801,6 @@ private:
             
             out vec4 vColor;
             out float vBrightness;
-            out vec2 vCenter;
             
             void main() {
                 vec4 worldPos = vec4(aInstancePos, 1.0);
@@ -606,11 +882,15 @@ private:
             }
         )";
 
+        printRendererInfo("Creating particle shader...");
         if (!m_particleShader.createFromString(particleVS, particleFS)) {
+            m_lastError = "Particle shader creation failed: " + m_particleShader.getLastError();
             return false;
         }
 
+        printRendererInfo("Creating trail shader...");
         if (!m_trailShader.createFromString(trailVS, trailFS)) {
+            m_lastError = "Trail shader creation failed: " + m_trailShader.getLastError();
             return false;
         }
 
@@ -623,26 +903,55 @@ private:
      */
     bool createParticleBuffers() {
         // 创建 VAO
+        printRendererInfo("Generating particle VAO...");
         glGenVertexArrays(1, &m_particleVAO);
+        if (m_particleVAO == 0) {
+            m_lastError = "glGenVertexArrays returned 0 for particle VAO";
+            return false;
+        }
         glBindVertexArray(m_particleVAO);
 
+        if (checkGLError("after particle VAO creation")) {
+            return false;
+        }
+
         // 创建基础顶点 VBO（单个点，用于实例化渲染）
+        printRendererInfo("Generating particle VBO...");
         float point[] = { 0.0f, 0.0f, 0.0f };
         glGenBuffers(1, &m_particleVBO);
+        if (m_particleVBO == 0) {
+            m_lastError = "glGenBuffers returned 0 for particle VBO";
+            return false;
+        }
+        
         glBindBuffer(GL_ARRAY_BUFFER, m_particleVBO);
         glBufferData(GL_ARRAY_BUFFER, sizeof(point), point, GL_STATIC_DRAW);
+
+        if (checkGLError("after particle VBO creation")) {
+            return false;
+        }
 
         // 位置属性
         glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
         glEnableVertexAttribArray(0);
 
         // 创建实例化属性 VBO
+        printRendererInfo("Generating particle instance VBO...");
         glGenBuffers(1, &m_particleInstanceVBO);
+        if (m_particleInstanceVBO == 0) {
+            m_lastError = "glGenBuffers returned 0 for particle instance VBO";
+            return false;
+        }
+        
         glBindBuffer(GL_ARRAY_BUFFER, m_particleInstanceVBO);
-        glBufferData(GL_ARRAY_BUFFER, 
-                     m_maxInstances * sizeof(ParticleInstanceData), 
-                     nullptr, 
-                     GL_DYNAMIC_DRAW);
+        
+        // 初始分配实例数据缓冲区
+        GLsizeiptr initialSize = static_cast<GLsizeiptr>(m_maxInstances * sizeof(ParticleInstanceData));
+        glBufferData(GL_ARRAY_BUFFER, initialSize, nullptr, GL_DYNAMIC_DRAW);
+
+        if (checkGLError("after particle instance VBO creation")) {
+            return false;
+        }
 
         // 实例位置属性
         glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(ParticleInstanceData), 
@@ -668,6 +977,10 @@ private:
         glEnableVertexAttribArray(4);
         glVertexAttribDivisor(4, 1);
 
+        if (checkGLError("after particle VAO setup")) {
+            return false;
+        }
+
         glBindVertexArray(0);
         return true;
     }
@@ -677,15 +990,35 @@ private:
      * @return 是否成功
      */
     bool createTrailBuffers() {
+        printRendererInfo("Generating trail VAO...");
         glGenVertexArrays(1, &m_trailVAO);
+        if (m_trailVAO == 0) {
+            m_lastError = "glGenVertexArrays returned 0 for trail VAO";
+            return false;
+        }
+        
         glBindVertexArray(m_trailVAO);
 
+        if (checkGLError("after trail VAO creation")) {
+            return false;
+        }
+
+        printRendererInfo("Generating trail VBO...");
         glGenBuffers(1, &m_trailVBO);
+        if (m_trailVBO == 0) {
+            m_lastError = "glGenBuffers returned 0 for trail VBO";
+            return false;
+        }
+        
         glBindBuffer(GL_ARRAY_BUFFER, m_trailVBO);
         
         // 初始分配 10000 个线段的空间（每个线段 2 顶点，每顶点 7 floats）
         m_trailBufferSize = 10000 * 2 * 7 * sizeof(float);
         glBufferData(GL_ARRAY_BUFFER, m_trailBufferSize, nullptr, GL_DYNAMIC_DRAW);
+
+        if (checkGLError("after trail VBO creation")) {
+            return false;
+        }
 
         // 位置属性
         glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 7 * sizeof(float), (void*)0);
@@ -695,6 +1028,10 @@ private:
         glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 7 * sizeof(float), 
                               (void*)(3 * sizeof(float)));
         glEnableVertexAttribArray(1);
+
+        if (checkGLError("after trail VAO setup")) {
+            return false;
+        }
 
         glBindVertexArray(0);
         return true;
@@ -714,6 +1051,8 @@ private:
     size_t m_maxInstances;      // 最大实例数量
     int m_screenWidth;          // 屏幕宽度
     int m_screenHeight;         // 屏幕高度
+    bool m_initialized;         // 是否初始化完成
+    std::string m_lastError;    // 最后一次错误信息
 };
 
 #endif // RENDERER_H

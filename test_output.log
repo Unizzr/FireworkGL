@@ -1,0 +1,98 @@
+[INFO] ========================================
+[INFO]   FireworkGL Test Suite
+[INFO] ========================================
+[INFO] 
+[INFO] Total tests registered: 22
+[INFO] ========================================
+[INFO]   FireworkGL Test Suite
+[INFO] ========================================
+[INFO] 
+[INFO] Total tests registered: 22
+[INFO] [Initialization]
+[INFO] Running test: GLFW_Window_Creation
+[INFO] Testing GLFW initialization and window creation...
+[INFO] Initializing GLFW context: Test Window
+[INFO] GLFW context initialized successfully
+[INFO] OpenGL version: 3.3
+[INFO] Cleaning up GLFW context
+[INFO]   [PASS] GLFW_Window_Creation (176.938500ms)
+[INFO] Running test: Shader_Compilation_Linking
+[INFO] Testing shader compilation and linking...
+[INFO] Initializing GLFW context: Shader Test
+[INFO] GLFW context initialized successfully
+[INFO] Cleaning up GLFW context
+[INFO]   [PASS] Shader_Compilation_Linking (146.144300ms)
+[INFO] Running test: Particle_Pool_Initialization
+[INFO] Testing particle pool initialization and memory management...
+[INFO] [MEM] Before creating particle pool: 62.000000 MB
+[INFO] [MEM] After creating particle pool: 62.160000 MB
+[INFO] [MEM] After test: 62.300000 MB
+[INFO]   [PASS] Particle_Pool_Initialization (3.630000ms)
+[INFO] Running test: VAO_VBO_Initialization
+[INFO] Testing VAO/VBO buffer initialization...
+[INFO] Initializing GLFW context: VAO Test
+[INFO] GLFW context initialized successfully
+[INFO] Cleaning up GLFW context
+[INFO]   [PASS] VAO_VBO_Initialization (110.479200ms)
+[INFO] 
+[INFO] [Main_Loop_Rendering]
+[INFO] Running test: Main_Loop_Basic
+[INFO] Testing main loop basic operation...
+[INFO] Initializing GLFW context: Loop Test
+[INFO] GLFW context initialized successfully
+[INFO] Ran 100 frames in 0.034 seconds, FPS: 2932.
+[INFO] Cleaning up GLFW context
+[INFO]   [PASS] Main_Loop_Basic (155.899100ms)
+[INFO] Running test: OpenGL_Render_Calls
+[INFO] Testing OpenGL render calls for errors...
+[INFO] Initializing GLFW context: Render Test
+[INFO] GLFW context initialized successfully
+[INFO] Cleaning up GLFW context
+[INFO]   [PASS] OpenGL_Render_Calls (136.506700ms)
+[INFO] Running test: Blend_Mode
+[INFO] Testing OpenGL blend mode settings...
+[INFO] Initializing GLFW context: Blend Test
+[INFO] GLFW context initialized successfully
+[INFO] Cleaning up GLFW context
+[INFO]   [PASS] Blend_Mode (80.186500ms)
+[INFO] 
+[INFO] [Firework_System]
+[INFO] Running test: Particle_Physics_Update
+[INFO] Testing particle physics update logic...
+[INFO]   [PASS] Particle_Physics_Update (0.000000ms)
+[INFO] Running test: Particle_Color_Gradient
+[INFO] Testing particle color gradient logic...
+[INFO]   [PASS] Particle_Color_Gradient (0.000000ms)
+[INFO] Running test: Particle_Trail
+[INFO] Testing particle trail system...
+[INFO]   [PASS] Particle_Trail (0.000000ms)
+[INFO] Running test: Firework_Rocket_Launch
+[INFO] Testing firework rocket launch physics...
+[INFO] Rocket exploded after 18 frames
+[INFO]   [PASS] Firework_Rocket_Launch (0.998800ms)
+[INFO] Running test: Firework_Type_Explosions
+[INFO] Testing various firework type explosions...
+[INFO] Type 0: 52 particles created
+[INFO] Type 1: 76 particles created
+[INFO] Type 2: 61 particles created
+[INFO] Type 3: 52 particles created
+[INFO] Type 4: 50 particles created
+[INFO] Type 5: 42 particles created
+[INFO] Type 6: 51 particles created
+[INFO] Type 7: 51 particles created
+[INFO] Type 8: 66 particles created
+[INFO] Type 9: 97 particles created
+[INFO]   [PASS] Firework_Type_Explosions (8.510200ms)
+[INFO] Running test: Firework_Manager
+[INFO] Testing firework manager...
+[INFO]   [PASS] Firework_Manager (2.000600ms)
+[INFO] Running test: Random_Launch_Logic
+[INFO] Testing random launch logic...
+[INFO]   [PASS] Random_Launch_Logic (1.003500ms)
+[INFO] 
+[INFO] [Performance_Concurrency]
+[INFO] Running test: Many_Particles_Rendering
+[INFO] Testing many particles (1000+) rendering performance...
+[INFO] Initializing GLFW context: Performance Test
+[INFO] GLFW context initialized successfully
+[INFO] [MEM] After particle creation: 99.090000 MB

@@ -63,7 +63,10 @@ struct Vector3 {
      * @return 缩放后的新向量
      */
     Vector3 operator/(float scalar) const {
-        return Vector3(x / scalar, y / scalar, z / scalar);
+        if (std::fabs(scalar) > 1e-6f) {
+            return Vector3(x / scalar, y / scalar, z / scalar);
+        }
+        return Vector3(0.0f, 0.0f, 0.0f);
     }
 
     /**
@@ -310,18 +313,27 @@ struct Matrix4 {
      * @brief 创建透视投影矩阵
      * @param fov 视场角（弧度）
      * @param aspect 宽高比
-     * @param near 近裁剪面
-     * @param far 远裁剪面
+     * @param nearPlane 近裁剪面
+     * @param farPlane 远裁剪面
      * @return 透视投影矩阵
      */
-    static Matrix4 perspective(float fov, float aspect, float near, float far) {
+    static Matrix4 perspective(float fov, float aspect, float nearPlane, float farPlane) {
         Matrix4 mat;
+        
+        // 安全检查
+        if (aspect <= 0.0f) aspect = 1.0f;
+        if (nearPlane <= 0.0f) nearPlane = 0.1f;
+        if (farPlane <= nearPlane + 0.1f) farPlane = nearPlane + 100.0f;
+        if (fov <= 0.0f || fov >= 3.14159f) fov = 1.0f;
+        
         float tanHalfFov = std::tan(fov / 2.0f);
+        if (tanHalfFov <= 0.0f) tanHalfFov = 0.1f;
+        
         mat.m[0] = 1.0f / (aspect * tanHalfFov);
         mat.m[5] = 1.0f / tanHalfFov;
-        mat.m[10] = -(far + near) / (far - near);
+        mat.m[10] = -(farPlane + nearPlane) / (farPlane - nearPlane);
         mat.m[11] = -1.0f;
-        mat.m[14] = -(2.0f * far * near) / (far - near);
+        mat.m[14] = -(2.0f * farPlane * nearPlane) / (farPlane - nearPlane);
         mat.m[15] = 0.0f;
         return mat;
     }
@@ -332,18 +344,30 @@ struct Matrix4 {
      * @param right 右边界
      * @param bottom 下边界
      * @param top 上边界
-     * @param near 近裁剪面
-     * @param far 远裁剪面
+     * @param nearPlane 近裁剪面
+     * @param farPlane 远裁剪面
      * @return 正交投影矩阵
      */
-    static Matrix4 ortho(float left, float right, float bottom, float top, float near, float far) {
+    static Matrix4 ortho(float left, float right, float bottom, float top, float nearPlane, float farPlane) {
         Matrix4 mat;
+        
+        // 安全检查
+        if (std::fabs(right - left) < 0.001f) {
+            right = left + 1.0f;
+        }
+        if (std::fabs(top - bottom) < 0.001f) {
+            top = bottom + 1.0f;
+        }
+        if (std::fabs(farPlane - nearPlane) < 0.001f) {
+            farPlane = nearPlane + 1.0f;
+        }
+        
         mat.m[0] = 2.0f / (right - left);
         mat.m[5] = 2.0f / (top - bottom);
-        mat.m[10] = -2.0f / (far - near);
+        mat.m[10] = -2.0f / (farPlane - nearPlane);
         mat.m[12] = -(right + left) / (right - left);
         mat.m[13] = -(top + bottom) / (top - bottom);
-        mat.m[14] = -(far + near) / (far - near);
+        mat.m[14] = -(farPlane + nearPlane) / (farPlane - nearPlane);
         return mat;
     }
 
@@ -356,7 +380,26 @@ struct Matrix4 {
      */
     static Matrix4 lookAt(const Vector3& eye, const Vector3& target, const Vector3& up) {
         Vector3 f = (target - eye).normalized();
+        
+        // 安全检查：如果前方向量为零，使用默认方向
+        if (f.lengthSquared() < 0.001f) {
+            f = Vector3(0.0f, 0.0f, -1.0f);
+        }
+        
         Vector3 s = f.cross(up).normalized();
+        
+        // 安全检查：如果右方向量为零，重新计算
+        if (s.lengthSquared() < 0.001f) {
+            // 使用备用上方向
+            Vector3 altUp;
+            if (std::fabs(up.y) < 0.9f) {
+                altUp = Vector3(0.0f, 1.0f, 0.0f);
+            } else {
+                altUp = Vector3(0.0f, 0.0f, 1.0f);
+            }
+            s = f.cross(altUp).normalized();
+        }
+        
         Vector3 u = s.cross(f);
 
         Matrix4 mat;
