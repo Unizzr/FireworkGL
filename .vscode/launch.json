@@ -1,0 +1,25 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "C/C++: g++.exe 调试活动文件",
+      "type": "cppvsdbg", // 适配官方C/C++扩展的调试类型，避免报错
+      "request": "launch",
+      "program": "${fileDirname}\\${fileBasenameNoExtension}.exe", // 要调试的可执行文件路径
+      "args": [], // 运行参数，新手留空
+      "stopAtEntry": false, // 是否在程序入口处暂停（false=直接运行）
+      "cwd": "${fileDirname}", // 调试工作目录
+      "environment": [],
+      "externalConsole": true, // 显示外部控制台窗口，方便查看报错信息
+      "preLaunchTask": "C/C++: g++.exe 生成活动文件", // 调试前自动执行编译任务，必须和tasks.json的label一致
+      "miDebuggerPath": "d:/mingw64/bin/gdb.exe", // MinGW的GDB调试器路径
+      "setupCommands": [
+        {
+          "description": "启用GDB漂亮打印（优化调试显示）",
+          "text": "-enable-pretty-printing",
+          "ignoreFailures": true
+        }
+      ]
+    }
+  ]
+}
